@@ -11,9 +11,17 @@ verified by the author before publication.
   `update-multi-component-partitioning`
   (`multi_component_diafiltration*.py`, `diafiltration_flowsheet_two_salt.py`),
   including the regression-surrogate warm-start initializer.
-- Problem framing and the decision to apply the backward difference to the whole
-  product q_r*c_{k,r}; direction to reuse existing code and style, keep code
-  concise, and build and test the feature before any further analysis.
+- Earlier analysis on branch `origin/revise-partitioning`:
+  `multi_component_analysis.py` (parameter sweep over Phi_cations and Dm/l,
+  H_f/H_p guess loops), the MAE/MAPE heat maps, comparison to experimental data,
+  and the exponential regressions of S, H_f, H_p versus cation concentration.
+  These are the origin of the scientific workflow being re-run here.
+- Problem framing, analysis plan (steps 1-6), and decisions on scope: NFE study
+  varies NFE_x first, absolute-error tolerance of 0.1 / 0.01 mol/h, current
+  Phi and Dm/l as the starting point.
+- Decision to apply the backward difference to the whole product q_r*c_{k,r};
+  direction to reuse existing code and style, keep code concise, and build and
+  test the feature before any further analysis.
 - All review comments on the documentation and tests below (the AI applied them).
 
 ## Session log
@@ -27,6 +35,12 @@ verified by the author before publication.
 - Built a Python environment (IDAES 2.13.0, Pyomo 6.11.0, Ipopt 3.13.2) in the
   assistant's Linux VM. Note: this is not the author's `prommis-claude`
   environment; numerical results should be reproduced there.
+- New file `build_model.py` (Claude-written): wraps existing flowsheet helper
+  functions to build/initialize/solve one module, and `closure_metrics` computing
+  per-component inflow, retentate and integrated-permeate outflow, signed
+  absolute/relative error, and the analytically predicted error.
+- New file `01_mass_balance_nfe_study.py` (Claude-written): NFE_x scan of the
+  closure error for the Li+Co flowsheet case.
 
 #### Findings (from running the previous, non-conservative unit model)
 - Water balance closed to 0.0; component balances did not.
@@ -37,8 +51,8 @@ verified by the author before publication.
   Li+Co flowsheet case, Co abs. error: NFE_x=5: 15.38, 10: 7.54, 20: 3.73,
   40: 1.86, 80: 0.93 mol/h. A 0.01 mol/h tolerance via NFE_x alone would need
   O(10^3) elements.
-- The diagnostic scripts that produced these numbers are not part of this
-  commit; they are committed separately with the analysis.
+- Using the local permeate concentration at x=1 (instead of the integrated
+  outlet) gives much larger errors that do not shrink with NFE_x.
 
 ### 2026-11-30: conservative cation mole balance (Claude, at the author's direction)
 Decision (author): apply the backward difference to the whole product q_r*c_{k,r}
@@ -60,13 +74,20 @@ rather than to q_r*dc/dx with the c*dq/dx term substituted out.
   converge (final solution is independent of the start: 5.78009 bar).
 - `tests/test_diafiltration_flowsheet_two_salt.py` (edited by Claude): regression
   values updated and a closure assertion added.
+- `analysis/build_model.py` (Claude): added `outlet_quantities`; retry logic is described
+  in the 2026-12-01 entry below.
+- `analysis/01_mass_balance_nfe_study.py` (rewritten by Claude): tracks closure
+  error and percent change of outlet quantities from the previous NFE_x.
 
-#### Results
-- Component balances (Li, Co, Al as applicable) close to within 1e-6 mol/h in
-  all 12 solved unit-model test cases and in the two-salt flowsheet test.
-- The old scheme overestimated the outflow, so regression values shift (e.g.
-  at NFE_x = 10 by up to about 0.3% in retentate concentration and 0.7% in Co
-  permeate concentration for the Li+Co case).
+#### Results (Li+Co flowsheet case, NFE_z = 10)
+- Closure error of Li, Co and Cl is at solver precision (<= 2e-12 mol/h) for
+  NFE_x = 5 to 80 (previously Co: 15.4 to 0.93 mol/h).
+- Outlet quantities now converge at first order in element size. Co permeate
+  concentration: 66.10, 65.66, 65.44, 65.33, 65.27 mol/m3 for NFE_x = 5 to 80
+  (Richardson extrapolation of the last two gives about 65.22).
+- The old scheme overestimated the outflow, so previously reported values
+  (e.g. at NFE_x = 10) shift by up to about 0.3% in retentate concentration and
+  0.7% in Co permeate concentration.
 - All 31 nanofiltration tests pass (1 skipped: WaterTAP not installed in the
   assistant's environment).
 
@@ -90,10 +111,14 @@ rather than to q_r*dc/dx with the c*dq/dx term substituted out.
   with one module-level `NON_DONNAN_PARTITION_COEFFICIENTS` (Li, Co, Al and Cl;
   values unchanged, regression values unchanged).
 
-### 2026-12-01: initializer guess options (Claude, at the author's direction)
+### 2026-12-01: initializer guess options and constant-guess ladder (Claude, at the author's direction)
 Design (author): `None` selects the concentration-dependent surrogates for the
 sieving (S) and partition (H_feed, H_perm) coefficients; a value selects a
-constant.
+constant. First use a ladder over constant H guesses to run the NFE analysis and
+re-fit the surrogates, then switch to the surrogates and confirm identical results.
+Author also directed which exceptions the retry loop catches (including
+`AssertionError`) and that the numerical-warnings check applies to the final
+solve only.
 - `multi_component_diafiltration.py` (Claude): initializer options `sieving_guess`,
   `H_feed_guess`, `H_perm_guess` (float or per-cation dict; `None` = surrogate;
   multipliers apply to the surrogates only; dict keys validated). Default
@@ -105,3 +130,59 @@ constant.
   missing a cation raises `ConfigurationError`); a Li+Co constant-guess case in
   `test_solve` asserting the same expected solution as the surrogate-initialized
   case.
+- `diafiltration_flowsheet_two_salt.py` (Claude): `solve_model` gained a `tee`
+  argument (default `True`, behavior unchanged).
+- `analysis/build_model.py` (rewritten by Claude): imports `solve_model` from the
+  flowsheet; rebuilds the model for each attempt; loops (H_feed, H_perm) pairs
+  (ranges and lockstep pairing taken from the author's earlier analysis script) with
+  S constants by valence (0.8 / 0.5 / 0.2, from the earlier script); catches
+  `InitializationError`, `NoFeasibleSolutionError`, `RuntimeError`,
+  `AssertionError`; returns attempt count, successful guesses, and failure types;
+  optional `initial_pressure` and `use_surrogates`.
+- `analysis/01_mass_balance_nfe_study.py` (Claude): records attempts and the
+  successful guesses.
+
+#### Findings
+- Li+Co NFE study with constant guesses: first attempt succeeds at every NFE_x and
+  reproduces the surrogate-initialized values exactly.
+- Constant-guess and surrogate paths agree to <= 2.3e-14 relative on every
+  outlet quantity wherever both converge.
+- The initial applied pressure (ionic-strength rule gives 15 bar for some feeds,
+  while solutions are about 5 to 11 bar) strongly affects convergence and
+  interacts with the guesses. Li+Al: all constant-guess pairs fail from the 15 bar
+  start, but converge from 10 bar. Li+Co (no boundary layer): constants converge
+  immediately from 15 bar but need 31 attempts from 10 bar, where the surrogates
+  converge immediately. A ladder over H alone is therefore not sufficient.
+- `analysis/build_model.py` (Claude, author's direction): the surrogates are the
+  default initialization (`use_surrogates=True`); the NFE script sets
+  `use_surrogates=False` to use the constant-guess ladder until the surrogates are
+  re-fit. `initial_pressures` is the outer ladder axis; the pressure x (H_feed,
+  H_perm) combinations are iterated with one flat `itertools.product` loop so a
+  failure moves directly to the next combination (nested-loop skipping caused
+  problems in the author's earlier script). `stop_at_first=False` attempts every
+  combination and `info["records"]` stores each attempt (guesses, failure type,
+  outlet quantities). Module docstring notes the helpers also serve the
+  sensitivity analysis; TODO notes that `DEFAULT_PHI` / `DEFAULT_DM_OVER_L` still
+  need to be updated after re-running it with the corrected mass balances.
+- Li+Co, NFE_x = NFE_z = 10, all 46 (H_feed, H_perm) pairs at three starting
+  pressures (ionic-strength rule = 15 bar, 10 bar, 5 bar):
+  - successes: 32/46 (rule), 38/46 (10 bar), 7/46 (5 bar); all failures are
+    `RuntimeError`;
+  - the first (highest) pair succeeds from the rule and 10 bar starts; failures sit
+    at the low-H end of the ladder (below about H = 1.6 from the rule start,
+    below about 0.9 from 10 bar); 5 bar only succeeds for H of 2.3 and below;
+  - all 77 successful solves agree on every outlet quantity to <= 2.7e-15
+    relative, i.e. no evidence of multiple solutions for this case.
+  - full-state check (Li+Co, NFE_x = NFE_z = 10): the surrogate-initialized solve and
+    six constant-guess solves from different starts (rule / 10 bar / 5 bar, H from
+    0.4 to 4.7) agree on all 4109 variables that appear in active constraints to
+    <= 1.1e-11 relative (largest differences are in boundary-layer concentration
+    derivatives). 56 variables appear in no constraint (not part of the solution)
+    and were excluded.
+
+## Planned / not yet done
+- NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study.
+- Re-run the parameter sweep, regenerate H/S surrogates, final comparison to data.
+- Formalize the multiple-solutions check (`stop_at_first=False`, full-state comparison
+  across starting pressures and guesses, as done ad hoc for Li+Co at NFE = 10) and run
+  it for every case study. The NFE study itself stops at the first successful solve.

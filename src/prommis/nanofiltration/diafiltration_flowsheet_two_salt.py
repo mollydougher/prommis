@@ -244,18 +244,19 @@ def set_water_flux_target(m, flux_target):
     m.water_flux_constraint = Constraint(rule=_water_flux_constraint)
 
 
-def solve_model(m):
+def solve_model(m, tee=True):
     """
     Solves scaled model.
 
     Args:
         m: Pyomo model
+        tee: whether to print the solver output
     """
     scaling = TransformationFactory("core.scale_model")
     scaled_model = scaling.create_using(m, rename=False)
 
     solver = SolverFactory("ipopt")
-    results = solver.solve(scaled_model, tee=True)
+    results = solver.solve(scaled_model, tee=tee)
     assert_optimal_termination(results)
 
     scaling.propagate_solution(scaled_model, m)
