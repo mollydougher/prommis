@@ -433,27 +433,68 @@ class MultiComponentDiafiltrationInitializer(InitializerBase):
     CONFIG = InitializerBase.CONFIG()
 
     CONFIG.declare(
+        "sieving_guess",
+        ConfigValue(
+            default=None,
+            doc="Constant guess for the observed sieving coefficient (a float or a "
+            "dict keyed by cation). If None, uses the concentration-dependent surrogate",
+        ),
+    )
+    CONFIG.declare(
+        "H_feed_guess",
+        ConfigValue(
+            default=None,
+            doc="Constant guess for the feed-side partition coefficient (a float or "
+            "a dict keyed by cation). If None, uses the concentration-dependent surrogate",
+        ),
+    )
+    CONFIG.declare(
+        "H_perm_guess",
+        ConfigValue(
+            default=None,
+            doc="Constant guess for the permeate-side partition coefficient (a float "
+            "or a dict keyed by cation). If None, uses the concentration-dependent surrogate",
+        ),
+    )
+    CONFIG.declare(
         "multiplier_H_feed",
         ConfigValue(
             default=1,
-            doc="Multiplicative factor to adjust H_feed guess",
+            doc="Multiplicative factor to adjust H_feed surrogate guess",
         ),
     )
     CONFIG.declare(
         "multiplier_H_perm",
         ConfigValue(
             default=1,
-            doc="Multiplicative factor to adjust H_perm guess",
+            doc="Multiplicative factor to adjust H_perm surrogate guess",
         ),
     )
+
+    def _constant_guess(self, guess, k):
+        """
+        Returns the constant guess for cation k, or None if the
+        concentration-dependent surrogate should be used.
+        """
+        if isinstance(guess, dict):
+            return guess[k]
+        return guess
 
     def initialize(self, model):
         """
         Uses a combination of heuristics and data-based surrogates for
         important concentration-based parameters (the partition and
         sieving coefficients) to populate the model with a
-        reasonable initial point.
+        reasonable initial point. Constant values can be supplied for
+        these parameters instead (see the ``sieving_guess``,
+        ``H_feed_guess``, and ``H_perm_guess`` options).
         """
+        for option in ["sieving_guess", "H_feed_guess", "H_perm_guess"]:
+            guess = self.config[option]
+            if isinstance(guess, dict) and set(guess) != set(model.cations):
+                raise ConfigurationError(
+                    f"{option} must have an entry for every cation: {list(model.cations)}"
+                )
         # define helpful aliases
         alpha_mem_bi = model.membrane_convection_coefficient_bilinear
         alpha_mem_bi_calc = model.membrane_convection_coefficient_bilinear_calculation
@@ -520,20 +561,22 @@ class MultiComponentDiafiltrationInitializer(InitializerBase):
                     # S_i_obs = c_{i,p} / c_{i,r}
                     # a, b, and c are fitted from successful "brute force" solves
                     for k in model.cations:
-                        if value(charge[k]) == 3:
-                            params = {"a": -0.056, "b": -0.013, "c": 0.083}
-                        elif value(charge[k]) == 2:
-                            params = {"a": -0.34, "b": -0.034, "c": 0.53}
-                        elif value(charge[k]) == 1:
-                            params = {"a": -0.71, "b": -0.025, "c": 0.7}
-                        S_guess = (
-                            params["a"] * exp(params["b"] * value(conc_f_tot[t, k]))
-                            + params["c"]
-                        )
-                        if S_guess < 0.1:
-                            S_guess = float(f"{S_guess:.1g}")
-                        else:
-                            S_guess = round(S_guess, 1)
+                        S_guess = self._constant_guess(self.config.sieving_guess, k)
+                        if S_guess is None:
+                            if value(charge[k]) == 3:
+                                params = {"a": -0.056, "b": -0.013, "c": 0.083}
+                            elif value(charge[k]) == 2:
+                                params = {"a": -0.34, "b": -0.034, "c": 0.53}
+                            elif value(charge[k]) == 1:
+                                params = {"a": -0.71, "b": -0.025, "c": 0.7}
+                            S_guess = (
+                                params["a"] * exp(params["b"] * value(conc_f_tot[t, k]))
+                                + params["c"]
+                            )
+                            if S_guess < 0.1:
+                                S_guess = float(f"{S_guess:.1g}")
+                            else:
+                                S_guess = round(S_guess, 1)
                         conc_perm[t, x, k].set_value(value(conc_ret[t, x, k]) * S_guess)
                     calculate_variable_from_constraint(
                         conc_perm[t, x, a0],
@@ -660,35 +703,42 @@ class MultiComponentDiafiltrationInitializer(InitializerBase):
                     # H_i = c_{i,m} / c_{i,s}
                     # a, b, and c are fitted from successful "brute force" solves
                     for k in model.cations:
-                        if value(charge[k]) == 3:
-                            feed_params = {"a": 2, "b": -0.064, "c": 0.11}
-                            perm_params = {"a": 100, "b": -0.085, "c": 2.2}
-                        elif value(charge[k]) == 2:
-                            feed_params = {"a": 3.1, "b": -0.064, "c": 0.23}
-                            perm_params = {"a": 18, "b": -0.09, "c": 0.47}
-                        elif value(charge[k]) == 1:
-                            feed_params = {"a": 6.1, "b": -0.064, "c": 0.44}
-                            perm_params = {"a": 110, "b": -0.13, "c": 0.93}
-
-                        H_feed = (
-                            feed_params["a"]
-                            * exp(feed_params["b"] * value(conc_f_tot[t, k]))
-                            + feed_params["c"]
-                        )
-                        H_feed = value(self.config.multiplier_H_feed) * H_feed
-
-                        H_perm = (
-                            perm_params["a"]
-                            * exp(perm_params["b"] * value(conc_f_tot[t, k]))
-                            + perm_params["c"]
-                        )
-                        H_perm = value(self.config.multiplier_H_perm) * H_perm
+                        H_feed = self._constant_guess(self.config.H_feed_guess, k)
+                        H_perm = self._constant_guess(self.config.H_perm_guess, k)
+                        if H_feed is None or H_perm is None:
+                            if value(charge[k]) == 3:
+                                feed_params = {"a": 2, "b": -0.064, "c": 0.11}
+                                perm_params = {"a": 100, "b": -0.085, "c": 2.2}
+                            elif value(charge[k]) == 2:
+                                feed_params = {"a": 3.1, "b": -0.064, "c": 0.23}
+                                perm_params = {"a": 18, "b": -0.09, "c": 0.47}
+                            elif value(charge[k]) == 1:
+                                feed_params = {"a": 6.1, "b": -0.064, "c": 0.44}
+                                perm_params = {"a": 110, "b": -0.13, "c": 0.93}
+                        if H_feed is None:
+                            H_feed = (
+                                feed_params["a"]
+                                * exp(feed_params["b"] * value(conc_f_tot[t, k]))
+                                + feed_params["c"]
+                            )
+                            H_feed = round(
+                                value(self.config.multiplier_H_feed) * H_feed, 1
+                            )
+                        if H_perm is None:
+                            H_perm = (
+                                perm_params["a"]
+                                * exp(perm_params["b"] * value(conc_f_tot[t, k]))
+                                + perm_params["c"]
+                            )
+                            H_perm = round(
+                                value(self.config.multiplier_H_perm) * H_perm, 1
+                            )
 
                         conc_mem[t, x, 0, k].set_value(
-                            round(H_feed, 1) * value(conc_ret[t, x, k])
+                            H_feed * value(conc_ret[t, x, k])
                         )
                         conc_mem[t, x, 1, k].set_value(
-                            round(H_perm, 1) * value(conc_perm[t, x, k])
+                            H_perm * value(conc_perm[t, x, k])
                         )
                     calculate_variable_from_constraint(
                         conc_mem[t, x, 0, a0],

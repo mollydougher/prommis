@@ -89,3 +89,19 @@ rather than to q_r*dc/dx with the c*dq/dx term substituted out.
   of solutes" comment; replaced 22 per-call `non_Donnan_partition_dict` arguments
   with one module-level `NON_DONNAN_PARTITION_COEFFICIENTS` (Li, Co, Al and Cl;
   values unchanged, regression values unchanged).
+
+### 2026-12-01: initializer guess options (Claude, at the author's direction)
+Design (author): `None` selects the concentration-dependent surrogates for the
+sieving (S) and partition (H_feed, H_perm) coefficients; a value selects a
+constant.
+- `multi_component_diafiltration.py` (Claude): initializer options `sieving_guess`,
+  `H_feed_guess`, `H_perm_guess` (float or per-cation dict; `None` = surrogate;
+  multipliers apply to the surrogates only; dict keys validated). Default
+  behavior unchanged (existing regression values unchanged).
+- `tests/test_multi_component_diafiltration.py` (Claude): fixture arguments for
+  the three options; new `test_initialization` (constants for each cation set the
+  initial permeate and membrane interface concentrations, including the note that
+  the local permeate concentration uses the previous point's retentate; a dict
+  missing a cation raises `ConfigurationError`); a Li+Co constant-guess case in
+  `test_solve` asserting the same expected solution as the surrogate-initialized
+  case.

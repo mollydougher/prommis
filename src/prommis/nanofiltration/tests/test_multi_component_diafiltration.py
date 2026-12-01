@@ -28,6 +28,7 @@ from pyomo.network import Port
 
 from idaes.core import FlowsheetBlock
 from idaes.core.util import DiagnosticsToolbox
+from idaes.core.util.exceptions import ConfigurationError
 from idaes.core.util.model_statistics import degrees_of_freedom
 from idaes.core.util.testing import assert_solution_equivalent
 
@@ -63,6 +64,9 @@ def diafiltration_model():
         inlet_concentration,
         boundary_layer,
         initial_pressure=None,
+        sieving_guess=None,
+        H_feed_guess=None,
+        H_perm_guess=None,
     ):
         m = ConcreteModel()
         m.fs = FlowsheetBlock(dynamic=False)
@@ -121,6 +125,9 @@ def diafiltration_model():
         initialized_model = m.fs.unit.default_initializer(
             multiplier_H_feed=1.2,  # increase can help solver performance
             multiplier_H_perm=1,
+            sieving_guess=sieving_guess,
+            H_feed_guess=H_feed_guess,
+            H_perm_guess=H_perm_guess,
         )
         initialized_model.initialize(m.fs.unit)
 
@@ -889,6 +896,68 @@ def test_build(diafiltration_model):
     _test_build_three_salt_no_boundary_layer(model_three_salt.fs.unit)
 
 
+@pytest.mark.build
+@pytest.mark.unit
+def test_initialization(diafiltration_model):
+    def _test_initialization(m, sieving, H_feed, H_perm):
+        # sieving, H_feed, and H_perm are dicts keyed by cation
+        membrane = m.fs.unit
+        t = membrane.time.first()
+        x_values = sorted(membrane.dimensionless_module_length)
+        for x_prev, x in zip(x_values[:-1], x_values[1:]):
+            for k in membrane.cations:
+                # local permeate concentration is set using a temporary retentate
+                # concentration (the previous point's value), so x_prev is used
+                assert value(
+                    membrane.permeate_local_conc_mol_comp[t, x, k]
+                ) == pytest.approx(
+                    sieving[k] * value(membrane.retentate_conc_mol_comp[t, x_prev, k])
+                )
+                assert value(
+                    membrane.membrane_conc_mol_comp[t, x, 0, k]
+                ) == pytest.approx(
+                    H_feed[k] * value(membrane.retentate_conc_mol_comp[t, x, k])
+                )
+                assert value(
+                    membrane.membrane_conc_mol_comp[t, x, 1, k]
+                ) == pytest.approx(
+                    H_perm[k] * value(membrane.permeate_local_conc_mol_comp[t, x, k])
+                )
+
+    # constants specified for each cation are used at every x
+    sieving = {"Li": 0.8, "Co": 0.5}
+    H_feed = {"Li": 1.2, "Co": 1.2}
+    H_perm = {"Li": 1.2, "Co": 1.2}
+    model_constants = diafiltration_model(
+        cation_list=["Li", "Co"],
+        anion_list=["Cl"],
+        inlet_flow_volume={"feed": 12.5, "diafiltrate": 3.75},
+        inlet_concentration={
+            "feed": {"Li": 200, "Co": 200, "Cl": 600},
+            "diafiltrate": {"Li": 14, "Co": 3, "Cl": 20},
+        },
+        boundary_layer=True,
+        sieving_guess=sieving,
+        H_feed_guess=H_feed,
+        H_perm_guess=H_perm,
+    )
+    _test_initialization(model_constants, sieving, H_feed, H_perm)
+
+    # a dict must have an entry for every cation
+    with pytest.raises(ConfigurationError, match="H_feed_guess"):
+        diafiltration_model(
+            cation_list=["Li", "Co"],
+            anion_list=["Cl"],
+            inlet_flow_volume={"feed": 12.5, "diafiltrate": 3.75},
+            inlet_concentration={
+                "feed": {"Li": 200, "Co": 200, "Cl": 600},
+                "diafiltrate": {"Li": 14, "Co": 3, "Cl": 20},
+            },
+            boundary_layer=True,
+            H_feed_guess={"Li": 1.2},
+        )
+
+
 ################################################################################
 # Test model solves
 @pytest.mark.solver
@@ -1326,4 +1395,27 @@ def test_solve(diafiltration_model):
     }
     assert_solution_equivalent(
         model_LiCoAlCl6_no_boundary_layer.fs.unit, LiCoAlCl6_no_boundary_layer_test_dict
+    )
+
+    # constant guesses for the sieving and partition coefficients (for each cation)
+    # converge to the same solution as the surrogates
+    model_LiCoCl3_constant_guesses = diafiltration_model(
+        cation_list=["Li", "Co"],
+        anion_list=["Cl"],
+        inlet_flow_volume={"feed": 12.5, "diafiltrate": 3.75},
+        inlet_concentration={
+            "feed": {"Li": 200, "Co": 200, "Cl": 600},
+            "diafiltrate": {"Li": 14, "Co": 3, "Cl": 20},
+        },
+        boundary_layer=True,
+        sieving_guess={"Li": 0.8, "Co": 0.5},
+        H_feed_guess={"Li": 1.2, "Co": 1.2},
+        H_perm_guess={"Li": 1.2, "Co": 1.2},
+    )
+    _test_diagnostics(model_LiCoCl3_constant_guesses.fs.unit)
+    _test_solve(model_LiCoCl3_constant_guesses)
+    _test_numerical_issues(model_LiCoCl3_constant_guesses.fs.unit)
+    _test_component_balances(model_LiCoCl3_constant_guesses.fs.unit)
+    assert_solution_equivalent(
+        model_LiCoCl3_constant_guesses.fs.unit, LiCoCl3_test_dict
     )
