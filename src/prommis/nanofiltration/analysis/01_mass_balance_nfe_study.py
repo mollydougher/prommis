@@ -47,10 +47,10 @@ NFE_Z = 10  # boundary layer and membrane thickness elements held fixed
 FLOWS = {"feed": 12.5, "diafiltrate": 3.75}
 CASES = {
     # name: (cations, feed conc, diafiltrate conc)  [mM]
-    "LiCl+CoCl2": (
-        ["Li", "Co"],
-        {"Li": 200, "Co": 200, "Cl": 600},
-        {"Li": 14, "Co": 3, "Cl": 20},
+    "NaCl+CaCl2": (
+        ["Na", "Ca"],
+        {"Na": 200, "Ca": 200, "Cl": 600},
+        {"Na": 14, "Ca": 3, "Cl": 20},
     ),
 }
 
@@ -123,12 +123,18 @@ def plot(df, fname):
 
     # (b) outlet concentrations on a broken y-axis: one segment per curve, each
     # clipped to the range of its own data so the levelling off is visible
-    curves = [  # (column, label, line style), from the highest to the lowest curve
-        ("retentate_conc_Co", "Co retentate", "o-"),
-        ("retentate_conc_Li", "Li retentate", "o-"),
-        ("permeate_conc_Li", "Li permeate", "s--"),
-        ("permeate_conc_Co", "Co permeate", "s--"),
+    cations = [
+        c[len("overall_observed_sieving_") :]
+        for c in df.columns
+        if c.startswith("overall_observed_sieving_")
     ]
+    curves = [  # (column, label, line style): retentate then permeate, by cation
+        (f"{stream}_conc_{k}", f"{k} {stream}", style)
+        for stream, style in [("retentate", "o-"), ("permeate", "s--")]
+        for k in cations
+    ]
+    legend_curves = list(curves)
+    curves.sort(key=lambda c: -df[c[0]].max())  # segments from highest to lowest
     inner = gs[0, 1].subgridspec(len(curves), 1, hspace=0.15)
     segments = []
     for i, (col, label, style) in enumerate(curves):
@@ -177,9 +183,7 @@ def plot(df, fname):
                 marker=style[0],
                 label=label,
             )
-            for col, label, style in sorted(
-                curves, key=lambda c: ("permeate" in c[1], "Co" in c[1])
-            )
+            for col, label, style in legend_curves
         ],
         ncol=2,
         loc="upper right",

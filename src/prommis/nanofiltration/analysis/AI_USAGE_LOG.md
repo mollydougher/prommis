@@ -232,10 +232,32 @@ percent error was removed because the percent scale was misleading.
   0.04 % at 40; the conservative model is slightly closer to the limit (Co permeate
   0.68 % vs 0.86 % at NFE_x = 10).
 
+### 2026-12-02: NFE study switched to Na / Ca / La (Claude, at the author's direction)
+Author directed that the NFE and parameter studies use Na, Ca and La instead of Li, Co
+and Al, with every parameter other than those in the property package taken from the
+cation of the same valence.
+- `build_model.py` (Claude): `DEFAULT_PHI` and `SIEVING_GUESS` gained Na (= Li), Ca (= Co)
+  and La (= Al); the (H_feed, H_perm) ladder already treated Na like Li.
+- `01_mass_balance_nfe_study.py` (Claude): the case is now NaCl + CaCl2 with the same
+  flows and concentrations as the former Li+Co case (feed Na 200, Ca 200, Cl 600 mM;
+  diafiltrate Na 14, Ca 3, Cl 20 mM); panel (b) takes its cations from the data.
+- `preliminary/old_vs_conservative_discretization.py` and its README (Claude): use the
+  main study's Na+Ca case for consistency and read the conservative results from the
+  main study's CSV; the permeate panel takes its cations from the data. Re-run for
+  Na+Ca (the Li+Co numbers in the entry above came from the earlier run): old closure error of
+  Ca 90.5, 15.3, 7.48, 3.70, 1.84, 0.92, 0.46 mol/h for NFE_x = 1 to 160; extrapolated
+  limits of the two models agree to about 1e-4 mM (Ca permeate 65.92396 vs 65.92385 mM);
+  the two differ by 0.12 mM in Ca permeate at NFE_x = 10.
+- Na+Ca, NFE_z = 10, NFE_x = 1 to 160: all converge (3 guess attempts at NFE_x = 1,
+  1 otherwise); closure error <= 5e-12 mol/h. Successive changes in the outlet
+  concentrations shrink by 2.0 per doubling (first order). Relative to the extrapolated
+  limit (Richardson from NFE_x = 80 and 160), NFE_x = 10 / 20 / 40 gives Ca permeate errors
+  of 0.45 / 0.22 / 0.11 mM (limit 65.92 mM) and Na permeate errors of 0.27 / 0.14 / 0.07 mM
+  (limit 137.47 mM).
+
 ## Planned / not yet done
 - NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study.
 - Re-run the parameter sweep, regenerate H/S surrogates, final comparison to data.
-- Switch the NFE and parameter studies from Li/Co/Al to Na/Ca/La (needs Phi, feed and flux data).
 - Formalize the multiple-solutions check (`stop_at_first=False`, full-state comparison
   across starting pressures and guesses, as done ad hoc for Li+Co at NFE = 10) and run
   it for every case study. The NFE study itself stops at the first successful solve.

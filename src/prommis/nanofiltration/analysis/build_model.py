@@ -40,10 +40,20 @@ from prommis.nanofiltration.diafiltration_flowsheet_two_salt import (
 
 # TODO: DEFAULT_PHI and DEFAULT_DM_OVER_L have not been updated yet; the sensitivity
 # analysis needs to be re-run with the corrected (conservative) mass balances
-DEFAULT_PHI = {"Li": 0.75, "Co": 0.4, "Al": 0.0001, "Cl": 0.05}
+# cations of the same valence share a value (Li = Na, Co = Ca, Al = La)
+DEFAULT_PHI = {
+    "Li": 0.75,
+    "Na": 0.75,
+    "Co": 0.4,
+    "Ca": 0.4,
+    "Al": 0.0001,
+    "La": 0.0001,
+    "Cl": 0.05,
+}
 DEFAULT_DM_OVER_L = 60  # um/s
 DEFAULT_WATER_FLUX = 0.02  # m3/m2/h (20 LMH)
-SIEVING_GUESS = {"Li": 0.8, "Co": 0.5, "Al": 0.2}  # constant guess by valence
+# constant guess by valence
+SIEVING_GUESS = {"Li": 0.8, "Na": 0.8, "Co": 0.5, "Ca": 0.5, "Al": 0.2, "La": 0.2}
 # solver and initialization failures that move on to the next guess
 FAILURES = (InitializationError, NoFeasibleSolutionError, RuntimeError, AssertionError)
 

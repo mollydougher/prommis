@@ -182,7 +182,11 @@ def plot_comparison(df, df_old, fname):
             color="black",
             label=label,
         )
-        for col in ["permeate_conc_Li", "permeate_conc_Co"]:
+        for col in [
+            c
+            for c in data.columns
+            if c.startswith("permeate_conc_") and not c.endswith("_Cl")
+        ]:
             comp = col.rsplit("_", 1)[-1]
             ax2.semilogx(
                 data["nfe_x"],
