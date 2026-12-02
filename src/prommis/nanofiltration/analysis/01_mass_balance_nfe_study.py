@@ -10,9 +10,10 @@ quantities of the multi-component diafiltration unit model as a function of
 the number of finite elements in the module-length direction (NFE_x).
 
 The cation mole balance is discretized in conservative form, so the absolute
-closure error should sit at solver tolerance for every NFE_x. Because there is
-no ground-truth solution, convergence of the outlet quantities is judged by the
-percent change from the previous (coarser) NFE_x.
+closure error should sit at round-off level for every NFE_x. Because there is
+no ground-truth solution, convergence of the outlet quantities is judged by how
+they level off with NFE_x (the percent change from the previous, coarser NFE_x is
+also recorded in the CSV).
 
 Outputs (written next to this file):
     results/mass_balance_nfe_study.csv
@@ -23,8 +24,16 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import pandas as pd
-from matplotlib.ticker import NullFormatter, ScalarFormatter
+from matplotlib.lines import Line2D
+from matplotlib.ticker import MaxNLocator
 
+from prommis.nanofiltration.analysis.figure_style import (
+    PANEL_SIZE,
+    SOLUTE_COLORS,
+    apply_style,
+    save_figure,
+    set_plain_ticks,
+)
 from prommis.nanofiltration.analysis.build_model import (
     build_and_solve,
     closure_metrics,
@@ -32,9 +41,8 @@ from prommis.nanofiltration.analysis.build_model import (
 )
 
 HERE = Path(__file__).parent
-NFE_X_VALUES = [5, 10, 20, 40, 80]
+NFE_X_VALUES = [1, 5, 10, 20, 40, 80, 160]
 NFE_Z = 10  # boundary layer and membrane thickness elements held fixed
-ABS_TOLERANCES = [0.1, 0.01]  # mol/h
 
 FLOWS = {"feed": 12.5, "diafiltrate": 3.75}
 CASES = {
@@ -89,36 +97,104 @@ def run_study(cases=CASES, nfe_x_values=NFE_X_VALUES):
 
 
 def plot(df, fname):
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 4))
+    apply_style()
+    fig = plt.figure(figsize=(2 * PANEL_SIZE[0] + 1, 6))
+    gs = fig.add_gridspec(1, 2)
+    ax1 = fig.add_subplot(gs[0, 0])
+    nfe_x_values = sorted(df["nfe_x"].unique())
+
+    # (a) closure error
     for case, g in df.groupby("case"):
         for col in [
             c for c in g.columns if c.startswith("abs_error_") and "water" not in c
         ]:
-            ax1.loglog(g["nfe_x"], g[col].abs().clip(lower=1e-14), "o-", label=col[10:])
-        for col in [c for c in g.columns if c.startswith("pct_change_permeate_conc")]:
-            ax2.loglog(g["nfe_x"], g[col].abs(), "o-", label=col.rsplit("_", 1)[-1])
-        ax2.loglog(
-            g["nfe_x"], g["pct_change_applied_pressure"].abs(), "k--", label="pressure"
-        )
-    for tol in ABS_TOLERANCES:
-        ax1.axhline(tol, color="gray", lw=0.8, ls=":")
-    ax1.set_xlabel("NFE$_x$")
-    ax1.set_ylabel("|absolute component balance error| (mol/h)")
-    ax1.legend(title="component", fontsize=7)
-    ax2.set_xlabel("NFE$_x$")
-    ax2.set_ylabel("|% change from previous NFE$_x$|")
-    ax2.legend(title="permeate conc.", fontsize=7)
-    # plain tick labels at the NFE_x values (and, for the percent change, at fixed
-    # values) so the figure does not depend on matplotlib's log-axis defaults
-    for ax in (ax1, ax2):
-        ax.set_xticks(sorted(df["nfe_x"].unique()))
-        ax.xaxis.set_major_formatter(ScalarFormatter())
-        ax.xaxis.set_minor_formatter(NullFormatter())
-    ax2.set_yticks([0.03, 0.05, 0.1, 0.2, 0.5])
-    ax2.yaxis.set_major_formatter(ScalarFormatter())
-    ax2.yaxis.set_minor_formatter(NullFormatter())
+            comp = col[len("abs_error_") :]
+            ax1.loglog(
+                g["nfe_x"],
+                g[col].abs().clip(lower=1e-14),
+                "o-",
+                color=SOLUTE_COLORS[comp],
+                label=comp,
+            )
+    ax1.legend(title="component", frameon=False, loc="lower right")
+    ax1.set_xlabel(r"NFE$_x$ [-]")
+    ax1.set_ylabel("Absolute balance error [mol/h]")
+    set_plain_ticks(ax1, "x", nfe_x_values)
+
+    # (b) outlet concentrations on a broken y-axis: one segment per curve, each
+    # clipped to the range of its own data so the levelling off is visible
+    curves = [  # (column, label, line style), from the highest to the lowest curve
+        ("retentate_conc_Co", "Co retentate", "o-"),
+        ("retentate_conc_Li", "Li retentate", "o-"),
+        ("permeate_conc_Li", "Li permeate", "s--"),
+        ("permeate_conc_Co", "Co permeate", "s--"),
+    ]
+    inner = gs[0, 1].subgridspec(len(curves), 1, hspace=0.15)
+    segments = []
+    for i, (col, label, style) in enumerate(curves):
+        ax = fig.add_subplot(inner[i], sharex=segments[0] if segments else None)
+        comp = col.rsplit("_", 1)[-1]
+        for case, g in df.groupby("case"):
+            ax.semilogx(g["nfe_x"], g[col], style, color=SOLUTE_COLORS[comp])
+        low, high = df[col].min(), df[col].max()
+        pad = 0.15 * (high - low)
+        ax.set_ylim(low - pad, high + pad)
+        ax.yaxis.set_major_locator(MaxNLocator(3))
+        if i < len(curves) - 1:  # break marks between segments
+            ax.spines["bottom"].set_visible(False)
+            ax.tick_params(which="both", bottom=False, labelbottom=False)
+        if i > 0:
+            ax.spines["top"].set_visible(False)
+            ax.tick_params(which="both", top=False)
+        for x, y in [(0, 0), (1, 0)] if i < len(curves) - 1 else []:
+            ax.plot(
+                [x - 0.015, x + 0.015],
+                [y - 0.03, y + 0.03],
+                transform=ax.transAxes,
+                color="k",
+                clip_on=False,
+                lw=1.5,
+            )
+        for x, y in [(0, 1), (1, 1)] if i > 0 else []:
+            ax.plot(
+                [x - 0.015, x + 0.015],
+                [y - 0.03, y + 0.03],
+                transform=ax.transAxes,
+                color="k",
+                clip_on=False,
+                lw=1.5,
+            )
+        segments.append(ax)
+    set_plain_ticks(segments[-1], "x", nfe_x_values)
+    # legend in the empty upper right of the bottom segment (retentate, permeate)
+    segments[-1].legend(
+        handles=[
+            Line2D(
+                [],
+                [],
+                color=SOLUTE_COLORS[col.rsplit("_", 1)[-1]],
+                ls=style[1:],
+                marker=style[0],
+                label=label,
+            )
+            for col, label, style in sorted(
+                curves, key=lambda c: ("permeate" in c[1], "Co" in c[1])
+            )
+        ],
+        ncol=2,
+        loc="upper right",
+        frameon=False,
+    )
+    segments[-1].set_xlabel(r"NFE$_x$ [-]")
+    big = fig.add_subplot(gs[0, 1], frameon=False)  # carries the shared y-label
+    big.tick_params(labelcolor="none", top=False, bottom=False, left=False, right=False)
+    big.minorticks_off()
+    big.set_ylabel("Outlet concentration [mM]", labelpad=45)
+
+    for ax, letter in [(ax1, "a"), (big, "b")]:
+        ax.text(0.0, 1.04, f"({letter})", transform=ax.transAxes, fontweight="bold")
     fig.tight_layout()
-    fig.savefig(fname, dpi=300)
+    save_figure(fig, fname)
 
 
 if __name__ == "__main__":
@@ -126,5 +202,5 @@ if __name__ == "__main__":
     (HERE / "figures").mkdir(exist_ok=True)
     df = run_study()
     df.to_csv(HERE / "results" / "mass_balance_nfe_study.csv", index=False)
-    plot(df, HERE / "figures" / "mass_balance_nfe_study.png")
+    plot(df, HERE / "figures" / "mass_balance_nfe_study")
     print(df.T.to_string())

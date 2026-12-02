@@ -180,9 +180,34 @@ solve only.
     derivatives). 56 variables appear in no constraint (not part of the solution)
     and were excluded.
 
+### 2026-12-01: figure style (Claude, at the author's direction)
+Author directed that all existing and future figures follow the Publication-Quality
+Figures guidelines (https://ndcbe.github.io/data-and-computing/notebooks/01/Publication-Quality-Figures.html)
+and asked for outlet concentrations versus NFE_x in addition to percent change.
+- New file `figure_style.py` (Claude-written): rcParams from the guidelines (4 x 6.4 in
+  panels, 300 dpi, line width 3, marker size 8, 15 pt ticks, bold 16 pt labels,
+  inward ticks on all sides, 10 pt legends), an Okabe-Ito color per solute (the page
+  gives no palette), plain log-axis tick labels, and PNG saving.
+- `01_mass_balance_nfe_study.py` (Claude): two panels. (a) Closure error (the earlier
+  arbitrary 0.1 / 0.01 mol/h reference lines, and a machine-precision marker that was
+  tried next, were removed at the author's direction). (b) Outlet concentrations versus
+  NFE_x on a broken y-axis with one segment per curve, each clipped to its own data
+  range, with a legend in the empty space of the bottom segment. Percent-change panels
+  were dropped because the percent scale skews interpretation (the percent changes
+  remain in the CSV), and `alpha` for distinguishing feed compositions was removed, both
+  at the author's direction; the helper for the percent change was inlined again.
+
+- NFE study extended to NFE_x = 1, 5, 10, 20, 40, 80, 160 (Li+Co, NFE_z = 10): all
+  converge; NFE_x = 1 needs 3 guess attempts, the rest 1; closure error stays at
+  <= 3e-12 mol/h. Successive changes in the outlet concentrations shrink by a factor
+  of 2.0 per doubling of NFE_x from 5 onward (first order). Relative to NFE_x = 160,
+  NFE_x = 10 is within 0.63% (Co permeate), 0.20% (Li permeate), 0.06% (Co
+  retentate) and 0.41% (pressure).
+
 ## Planned / not yet done
 - NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study.
 - Re-run the parameter sweep, regenerate H/S surrogates, final comparison to data.
+- Switch the NFE and parameter studies from Li/Co/Al to Na/Ca/La (needs Phi, feed and flux data).
 - Formalize the multiple-solutions check (`stop_at_first=False`, full-state comparison
   across starting pressures and guesses, as done ad hoc for Li+Co at NFE = 10) and run
   it for every case study. The NFE study itself stops at the first successful solve.
