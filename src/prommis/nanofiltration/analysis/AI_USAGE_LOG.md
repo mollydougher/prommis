@@ -204,6 +204,34 @@ and asked for outlet concentrations versus NFE_x in addition to percent change.
   NFE_x = 10 is within 0.63% (Co permeate), 0.20% (Li permeate), 0.06% (Co
   retentate) and 0.41% (pressure).
 
+### 2026-12-02: old (non-conservative) vs conservative discretization (Claude, at the author's direction)
+Author asked whether the old discretization, run at many elements, converges to the
+same solution as the conservative one. The old model is the PR-branch tip (commit
+e49bec3, the parent of the discretization checkpoint); its source was extracted with
+`git archive` into a scratch folder outside the repo and imported through
+`PYTHONPATH`, so nothing in the working tree or `.git` was touched. This is now a
+preliminary (not main-analysis) script, `preliminary/old_vs_conservative_discretization.py`
+(Claude-written, with a README): it extracts `OLD_COMMIT` and a copy of the analysis
+folder into a temporary directory, solves each NFE_x in a subprocess against that tree,
+and writes `preliminary/results/*.csv`, `preliminary/figures/*` and a table of
+extrapolated values including absolute differences. (The numbers below were first
+obtained with throwaway driver scripts and reproduced by the script.) At the author's
+direction it was first an optional flag of `01_mass_balance_nfe_study.py` and was moved
+out once the author judged it not part of the main analysis; its comparison panel of
+percent error was removed because the percent scale was misleading.
+- Li+Co flowsheet case, NFE_z = 10, surrogate initialization, NFE_x = 1 to 320 for both
+  models. Old closure error of Co: 91.3, 15.4, 7.54, 3.73, 1.86, 0.93, 0.46, 0.23 mol/h
+  for NFE_x = 1, 5, 10, 20, 40, 80, 160, 320 (first order; still above 0.1 mol/h at 320).
+- Both models converge at first order (observed order 1.00) to the same limit:
+  first-order Richardson extrapolation from NFE_x = 160 and 320 agrees to <= 4e-5 %
+  for pressure and all outlet concentrations (e.g. Co permeate 65.2176 vs 65.2176 mM);
+  the script extrapolates from the two finest meshes in its range (80 and 160) and
+  agrees to <= 1.5e-4 % (differences of about 1e-4 mM, comparable to how much the
+  extrapolation itself changes with the choice of meshes).
+- At the same NFE_x the two differ by 0.18 % (Co permeate) at NFE_x = 10 and
+  0.04 % at 40; the conservative model is slightly closer to the limit (Co permeate
+  0.68 % vs 0.86 % at NFE_x = 10).
+
 ## Planned / not yet done
 - NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study.
 - Re-run the parameter sweep, regenerate H/S surrogates, final comparison to data.
