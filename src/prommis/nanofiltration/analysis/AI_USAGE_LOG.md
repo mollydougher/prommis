@@ -255,18 +255,78 @@ cation of the same valence.
   of 0.45 / 0.22 / 0.11 mM (limit 65.92 mM) and Na permeate errors of 0.27 / 0.14 / 0.07 mM
   (limit 137.47 mM).
 
-### 2026-12-03: NFE_x = 1 dropped (Claude, at the author's direction)
-Author asked to remove NFE_x = 1 from every figure because it skewed the axes (the change
-from NFE_x = 1 to 5 is also not a doubling, so it does not belong in the successive-change
-analysis).
-- `01_mass_balance_nfe_study.py` (Claude): `NFE_X_VALUES` is now 5, 10, 20, 40, 80, 160.
-- The main study and the preliminary old-vs-conservative comparison were re-run (the
-  extrapolated limits are unchanged because they never used NFE_x = 1); their CSVs and
-  figures lost the NFE_x = 1 row, and the preliminary README no longer quotes the NFE_x = 1
-  closure error. Earlier entries keep the numbers of the runs that included NFE_x = 1.
+### 2026-12-03: NFE_z study (Claude, design iterated with the author)
+Author asked how NFE_zbl / NFE_zm affect closure and the outlet concentrations, then
+directed the figure design: closure of every solve in one panel, and a separate figure of
+the absolute successive change (mM) of each cation permeate concentration against the
+mesh size, with a reference line at the 3 % ICP measurement error.
+- `01_mass_balance_nfe_study.py` (Claude): `run_study` takes `z_meshes`; new
+  `run_nfe_z_study` (joint NFE_zbl = NFE_zm = 5, 10, 20 over NFE_x = 1 to 160, plus
+  one-at-a-time scans of NFE_zbl and NFE_zm = 5, 10, 20, 40 with the other at 10, at
+  NFE_x = 10 and 40), `plot_closure` and `plot_convergence`. Successive changes are only
+  taken between a mesh and its half-size neighbour, so NFE_x = 1 -> 5 is skipped.
+- Na+Ca, 33 solves, all converged, closure error <= 5e-12 mol/h for every mesh.
+- The converged concentrations do depend on NFE_z (the author expected they would not):
+  Ca permeate at NFE_x = 160 is 65.55 / 65.95 / 66.15 mM for NFE_z = 5 / 10 / 20.
+  The change halves per doubling of NFE_zm (Ca 0.42, 0.20, 0.10 mM; Na 0.29, 0.13,
+  0.07 mM), so the error at NFE_zm = 10 is about 0.4 mM Ca. NFE_zbl has about 20 times
+  less influence (Ca 0.019, 0.009, 0.005 mM). All changes sit below the 3 % ICP error
+  (4.1 mM Na, 2.0 mM Ca).
+- The successive change in NFE_x does not depend on NFE_z, and the successive change in
+  NFE_z does not depend on NFE_x (curves coincide), so the errors look separable; to be
+  confirmed once the author revisits the scan settings.
+- Author then asked for the actual permeate concentrations on the same axes: the convergence
+  figure gained two rows (Na and Ca permeate concentration) below the successive-change rows.
+- Author asked to split the figure (first two rows stay as `mass_balance_nfe_z_convergence.png`),
+  to test NFE_zbl and NFE_zm = 5, 10, 20, 40 against each other, to track solve time and to
+  compare against an extrapolated limit. Claude: full NFE_zbl x NFE_zm grid at NFE_x = 10
+  and 40 (47 solves in total, all converged), `solve_time` column (includes failed
+  attempts; 3-4 solves ran in parallel on 4 cores), `extrapolated_limit` (first-order
+  Richardson in each direction, additive errors) and `plot_selection`
+  (`mass_balance_nfe_selection.png`: signed error against the limit with 3 % and 0.3 %
+  ICP bands, and solve time). Literature pointers given to the author: Roache (1994),
+  Celik et al. (2008), ASME V&V 20, NPARC Alliance V&V tutorial (not yet read in detail by
+  the author; the GCI itself is not implemented, only Richardson extrapolation).
+- Findings: observed order 1.00 in NFE_x, 1.02-1.10 in NFE_zm, 1.01-1.03 in NFE_zbl; the
+  errors are additive over the 4 x 4 z grid (interaction residual <= 2e-5 mM); NFE_zbl
+  5 -> 40 moves Ca permeate 0.03 mM and Na 0.003 mM versus 0.73 and 0.49 mM for NFE_zm;
+  extrapolated limits Na 137.21 and Ca 66.31 mM, uncertain by about 0.01 mM for an assumed
+  order of 0.9 to 1.1. The NFE_x and NFE_zm errors have opposite sign for Ca and
+  partly cancel at coarse meshes.
+- Author then asked to follow the pairs (NFE_zbl, NFE_zm) = (5, 5), (5, 10), (10, 5), (10, 10),
+  (10, 20), (20, 10), (20, 20) over NFE_x in the selection figure (colour = NFE_zm, marker =
+  NFE_zbl) and to drop NFE_x = 1 everywhere. Claude: `Z_PAIRS`; `NFE_X_VALUES` now
+  5 to 160; the main study, the NFE_z study and the preliminary comparison were re-run
+  (extrapolated limits unchanged because they never used NFE_x = 1). The ICP bands are 3 %
+  and 0.3 % of the extrapolated limit (Na 4.12 mM, Ca 1.99 mM), a single value per cation;
+  using each mesh's own concentration would move the band by at most 0.02 mM.
+- Author then asked to merge the closure and convergence figures: `mass_balance_nfe_z_error.png`
+  has (a) the closure error of every solve and (b) one curve per direction (NFE_x, NFE_zbl,
+  NFE_zm) of the change in Na and Ca permeate concentration from the half-size mesh, with the
+  3 % ICP error lines. One representative curve per direction is drawn; the other curves
+  agree with it to within 3 % (NFE_x versus NFE_z) and 6 % (NFE_zbl, where the changes are
+  only 1e-3 mM). The two earlier figures were removed.
+- Author's review of the NFE_z code (with Meana-Fernandez et al., Eng. Appl. Comput. Fluid
+  Mech. 13 (2019) 359, as the notation reference): `plot` renamed `plot_nfe_x_study`, `draw_*`
+  renamed `plot_*`, `successive_changes` commented, `richardson_extrapolation` (the paper's
+  eq. 10 with an assumed order p = `ORDER` = 1) and `predicted_conc_perm` split out of
+  `extrapolated_limit` (limits unchanged: Na 137.2091, Ca 66.3105 mM), panel (a) legend names
+  the fixed NFE_z, and `run_nfe_z_study` no longer repeats the pair solves at the NFE_x of the
+  grid (it did, then dropped the duplicates; 60 solves either way). The NFE_z CSV is now
+  sorted by mesh, then NFE_x.
+- Author asked to run the finest mesh instead of building it from the additive model. Claude
+  ran (NFE_x, NFE_zbl, NFE_zm) = (160, 40, 40), (80, 40, 40), (160, 40, 20) and
+  (160, 20, 40) (64 solves in total, all converged, closure <= 5.5e-12 mol/h); the finest one
+  took 104 s and about 2.2 GB, and two of four parallel runs were killed on the 3.9 GB
+  workspace before they were run one at a time. `run_nfe_z_study` runs these four meshes and
+  `extrapolated_limit` extrapolates each direction from the finest mesh. The measured finest
+  mesh agrees with the additive prediction to 1e-4 mM (Na 137.2905, Ca 66.2425 mM), and the
+  limits are unchanged (Na 137.2092, Ca 66.3104 mM).
+- Results were produced in chunks (one process per mesh) because of the shell time limit
+  and combined; the script itself runs everything serially.
 
 ## Planned / not yet done
-- NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study.
+- NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study for the other case studies.
 - Re-run the parameter sweep, regenerate H/S surrogates, final comparison to data.
 - Formalize the multiple-solutions check (`stop_at_first=False`, full-state comparison
   across starting pressures and guesses, as done ad hoc for Li+Co at NFE = 10) and run
