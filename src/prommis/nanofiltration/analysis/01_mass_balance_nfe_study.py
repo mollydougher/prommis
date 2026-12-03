@@ -41,7 +41,7 @@ from prommis.nanofiltration.analysis.build_model import (
 )
 
 HERE = Path(__file__).parent
-NFE_X_VALUES = [1, 5, 10, 20, 40, 80, 160]
+NFE_X_VALUES = [5, 10, 20, 40, 80, 160]
 NFE_Z = 10  # boundary layer and membrane thickness elements held fixed
 
 FLOWS = {"feed": 12.5, "diafiltrate": 3.75}

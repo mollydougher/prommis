@@ -25,9 +25,9 @@ Outputs: `results/old_vs_conservative_discretization.csv`,
 `figures/old_vs_conservative_discretization.png`, and a printed table of
 first-order Richardson-extrapolated (NFE_x -> infinity) values for both models.
 
-### Findings (NaCl + CaCl2, NFE_z = 10, NFE_x = 1 to 160)
-- Closure error of the old model decreases at first order (Ca: 90.5, 15.3, 7.48, 3.70,
-  1.84, 0.92, 0.46 mol/h for NFE_x = 1, 5, 10, 20, 40, 80, 160); the conservative model
+### Findings (NaCl + CaCl2, NFE_z = 10, NFE_x = 5 to 160)
+- Closure error of the old model decreases at first order (Ca: 15.3, 7.48, 3.70,
+  1.84, 0.92, 0.46 mol/h for NFE_x = 5, 10, 20, 40, 80, 160); the conservative model
   is at round-off level (<= 5e-12 mol/h) at every NFE_x.
 - Both models converge at first order (successive changes shrink by a factor of 2.0 per
   doubling of NFE_x) to the same solution. Extrapolated from NFE_x = 80 and 160, the

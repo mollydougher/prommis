@@ -255,6 +255,16 @@ cation of the same valence.
   of 0.45 / 0.22 / 0.11 mM (limit 65.92 mM) and Na permeate errors of 0.27 / 0.14 / 0.07 mM
   (limit 137.47 mM).
 
+### 2026-12-03: NFE_x = 1 dropped (Claude, at the author's direction)
+Author asked to remove NFE_x = 1 from every figure because it skewed the axes (the change
+from NFE_x = 1 to 5 is also not a doubling, so it does not belong in the successive-change
+analysis).
+- `01_mass_balance_nfe_study.py` (Claude): `NFE_X_VALUES` is now 5, 10, 20, 40, 80, 160.
+- The main study and the preliminary old-vs-conservative comparison were re-run (the
+  extrapolated limits are unchanged because they never used NFE_x = 1); their CSVs and
+  figures lost the NFE_x = 1 row, and the preliminary README no longer quotes the NFE_x = 1
+  closure error. Earlier entries keep the numbers of the runs that included NFE_x = 1.
+
 ## Planned / not yet done
 - NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study.
 - Re-run the parameter sweep, regenerate H/S surrogates, final comparison to data.
