@@ -56,12 +56,31 @@ NFE_Z = 10  # boundary layer and membrane thickness elements held fixed
 # NFE_z study: joint NFE_zbl = NFE_zm scan over NFE_x, and the full NFE_zbl x NFE_zm
 # grid at a few NFE_x
 # (NFE_zbl, NFE_zm) pairs followed over NFE_x
-Z_PAIRS = [(5, 5), (5, 10), (10, 5), (10, 10), (10, 20), (20, 10), (20, 20)]
+Z_PAIRS = [
+    (5, 5),
+    (5, 10),
+    (10, 5),
+    (10, 10),
+    (10, 20),
+    (20, 10),
+    (20, 20),
+    (20, 40),
+    (40, 20),
+    (40, 40),
+]
 Z_SCAN = [5, 10, 20, 40]
 Z_SCAN_NFE_X = [10, 40]
 Z_FIXED = 10
-ORDER = 1  # assumed order of convergence in every direction
-ICP_UNCERTAINTY = 0.03  # relative measurement error of the permeate concentrations
+Z_FINE = 80  # NFE_zbl and NFE_zm of the finest mesh
+# (NFE_x, NFE_zbl, NFE_zm) of the finest mesh, the reference for the other meshes
+FINEST = (max(NFE_X_VALUES), Z_FINE, Z_FINE)
+# lowest mesh; the scans of one NFE are run with the other two at LOW and at FINEST (bounds)
+LOW = (min(NFE_X_VALUES), min(Z_SCAN), min(Z_SCAN))
+MESH_COLUMNS = ["nfe_x", "nfe_zbl", "nfe_zm"]
+SCANS = [NFE_X_VALUES, [*Z_SCAN, Z_FINE], [*Z_SCAN, Z_FINE]]  # meshes of each NFE
+# differences from the finest mesh, relative to its permeate concentration, that count as
+# converged (wide, tight)
+TOLERANCES = [1e-3, 1e-4]
 
 FLOWS = {"feed": 12.5, "diafiltrate": 3.75}
 CASES = {
@@ -71,6 +90,27 @@ CASES = {
         {"Na": 200, "Ca": 200, "Cl": 600},
         {"Na": 14, "Ca": 3, "Cl": 20},
     ),
+}
+
+
+# NFE_z study: Na and Ca at a low and a high concentration in the combined feeds, i.e. the
+# flow-weighted mean of the feed and the diafiltrate; the feed concentrations give it
+DIAFILTRATE = {"Na": 14, "Ca": 3, "Cl": 20}
+
+
+def feed_for_combined(conc):
+    """Feed concentrations [mM] that give `conc` of each cation in the combined feeds."""
+    feed = {
+        k: (conc * sum(FLOWS.values()) - DIAFILTRATE[k] * FLOWS["diafiltrate"])
+        / FLOWS["feed"]
+        for k in ("Na", "Ca")
+    }
+    return {**feed, "Cl": feed["Na"] + 2 * feed["Ca"]}
+
+
+Z_CASES = {
+    f"NaCl+CaCl2 {c} mM": (["Na", "Ca"], feed_for_combined(c), DIAFILTRATE)
+    for c in (50, 200)  # low and high
 }
 
 
@@ -226,27 +266,35 @@ def plot_nfe_x_study(df, fname):
     save_figure(fig, fname)
 
 
-def run_nfe_z_study(cases=CASES):
-    """Selected (NFE_zbl, NFE_zm) pairs over NFE_x, plus the full z grid at a few NFE_x.
+def nfe_z_meshes():
+    """(NFE_x, NFE_zbl, NFE_zm) of every solve of the NFE_z study.
 
-    The pairs follow the NFE_x dependence for a few z meshes. The grid (every
-    combination of Z_SCAN) isolates the NFE_zbl and NFE_zm dependence at two NFE_x. The
-    NFE_x values of the grid are skipped for the pairs because the grid already
-    contains every pair there. The finest mesh (about 2 GB of memory and a couple of
-    minutes) and its next coarser neighbours in each direction give the limit.
+    The pairs of Z_PAIRS follow the NFE_x dependence for a few z meshes. The grid (every
+    combination of Z_SCAN) isolates the NFE_zbl and NFE_zm dependence at two NFE_x; it
+    already contains every pair at those NFE_x. The scan of each NFE with the other two
+    at LOW and at FINEST bounds the dependence on the other NFEs. FINEST, the reference for
+    the rest, is the largest mesh of the scans.
     """
     x_pairs = [x for x in NFE_X_VALUES if x not in Z_SCAN_NFE_X]
-    pairs = run_study(cases, x_pairs, Z_PAIRS)
-    grid = run_study(cases, Z_SCAN_NFE_X, list(product(Z_SCAN, Z_SCAN)))
-    # finest mesh and the next coarser mesh of each direction (for the extrapolation)
-    x_fine, z_fine = max(NFE_X_VALUES), max(Z_SCAN)
-    finest = [
-        run_study(cases, [x_fine], [(z_fine, z_fine), (z_fine, z_fine // 2)]),
-        run_study(cases, [x_fine], [(z_fine // 2, z_fine)]),
-        run_study(cases, [x_fine // 2], [(z_fine, z_fine)]),
-    ]
-    df = pd.concat([pairs, grid, *finest]).sort_values(
-        ["case", "nfe_zbl", "nfe_zm", "nfe_x"]
+    meshes = {(x, *pair) for x in x_pairs for pair in Z_PAIRS}
+    meshes |= {(x, *z) for x in Z_SCAN_NFE_X for z in product(Z_SCAN, Z_SCAN)}
+    meshes |= {
+        tuple(v if i == d else b for i, b in enumerate(bound))
+        for d, values in enumerate(SCANS)
+        for bound in (LOW, FINEST)
+        for v in values
+    }
+    return sorted(meshes)
+
+
+def run_nfe_z_study(cases=Z_CASES):
+    """Every mesh of `nfe_z_meshes` for every case, without percent changes."""
+    df = pd.concat(
+        [
+            run_study({name: case}, [x], [(zbl, zm)])
+            for name, case in cases.items()
+            for x, zbl, zm in nfe_z_meshes()
+        ]
     )
     # percent changes only make sense along the NFE_x scan, so they are not kept
     return df.drop(columns=[c for c in df if c.startswith("pct_change")])
@@ -255,19 +303,17 @@ def run_nfe_z_study(cases=CASES):
 def successive_changes(x, y):
     """|y_coarse - y_fine| between each mesh and its half-size neighbour.
 
-    This is the absolute error epsilon of Meana-Fernandez et al. (2019), eq. (7).
-
     x: NFE of each mesh of one series (ascending); y: the result on each mesh. A
     change is only returned where the coarser neighbour has half as many elements
     (refinement ratio r = 2), so all changes are comparable. It is returned at the
-    NFE of the finer mesh.
+    NFE of the coarser mesh: the change that doubling from this NFE brings.
     """
     x, y = np.asarray(x), np.asarray(y)
     # entry i + 1 is a finer mesh if entry i has half as many elements
     is_finer = x[1:] == 2 * x[:-1]
     fine = np.flatnonzero(is_finer) + 1  # positions of the finer meshes
     coarse = fine - 1  # positions of their half-size neighbours
-    return x[fine], np.abs(y[coarse] - y[fine])
+    return x[coarse], np.abs(y[coarse] - y[fine])
 
 
 def plot_closure(ax, df):
@@ -316,84 +362,8 @@ def plot_closure(ax, df):
     )
     ax.set_xlabel(r"NFE$_x$ [-]")
     ax.set_ylabel("|Balance error| [mol/h]")
+    ax.set_ylim(bottom=5e-15)  # room below the data for the legends
     set_plain_ticks(ax, "x", sorted(df["nfe_x"].unique()))
-
-
-def plot_successive_change(ax, df):
-    """Change of each permeate concentration from the half-size mesh, per direction.
-
-    The change does not depend on the other directions' meshes (checked in the data),
-    so one representative curve per direction is drawn: NFE_x with the z meshes at
-    Z_FIXED, and NFE_zbl and NFE_zm at the finest NFE_x of the z grid.
-    """
-    x_fine = Z_SCAN_NFE_X[-1]
-    directions = {  # label: (column, rows of the curve)
-        rf"NFE$_x$ varies, NFE$_{{zbl}}$ = NFE$_{{zm}}$ = {Z_FIXED}": (
-            "nfe_x",
-            (df["nfe_zbl"] == Z_FIXED) & (df["nfe_zm"] == Z_FIXED),
-        ),
-        rf"NFE$_{{zbl}}$ varies, NFE$_x$ = {x_fine}, NFE$_{{zm}}$ = {Z_FIXED}": (
-            "nfe_zbl",
-            (df["nfe_x"] == x_fine) & (df["nfe_zm"] == Z_FIXED),
-        ),
-        rf"NFE$_{{zm}}$ varies, NFE$_x$ = {x_fine}, NFE$_{{zbl}}$ = {Z_FIXED}": (
-            "nfe_zm",
-            (df["nfe_x"] == x_fine) & (df["nfe_zbl"] == Z_FIXED),
-        ),
-    }
-    colors = plt.cm.viridis(np.linspace(0.1, 0.8, len(directions)))
-    styles = dict(zip(permeate_cations(df), ["o-", "s--"]))
-    finest = df.sort_values(["nfe_x", "nfe_zbl", "nfe_zm"]).iloc[-1]
-    ticks = set()
-    for color, (xcol, rows) in zip(colors, directions.values()):
-        g = df[rows].sort_values(xcol)
-        for k, style in styles.items():
-            x, dy = successive_changes(g[xcol], g[f"permeate_conc_{k}"])
-            ax.loglog(x, dy, style, color=color, alpha=0.8)
-            ticks.update(x)
-    for k, style in styles.items():  # experimental (ICP) uncertainty
-        ref = ICP_UNCERTAINTY * finest[f"permeate_conc_{k}"]
-        ax.axhline(ref, color="k", ls=":")
-        ax.text(
-            0.02,
-            ref * 1.1,
-            f"{k}: {ICP_UNCERTAINTY:.0%} ICP error",
-            transform=ax.get_yaxis_transform(),
-            va="bottom",
-        )
-    leg = ax.legend(
-        handles=[
-            Line2D([], [], color=c, label=label) for c, label in zip(colors, directions)
-        ],
-        frameon=False,
-        loc="center right",
-        bbox_to_anchor=(1, 0.8),
-    )
-    ax.add_artist(leg)
-    ax.legend(
-        handles=[
-            Line2D([], [], color="k", ls=style[1:], marker=style[0], label=k)
-            for k, style in styles.items()
-        ],
-        frameon=False,
-        loc="upper right",
-        bbox_to_anchor=(1, 0.72),
-    )
-    ax.set_xlabel("Varied NFE [-]")
-    ax.set_ylabel(r"|$\Delta$ permeate concentration| [mM]")
-    set_plain_ticks(ax, "x", sorted(ticks))
-
-
-def plot_error(df, fname):
-    """(a) balance closure and (b) successive change of the permeate concentrations."""
-    apply_style()
-    fig, axes = plt.subplots(1, 2, figsize=(2 * PANEL_SIZE[0] + 1, 6))
-    plot_closure(axes[0], df)
-    plot_successive_change(axes[1], df)
-    for ax, letter in zip(axes, "ab"):
-        ax.text(0.0, 1.04, f"({letter})", transform=ax.transAxes, fontweight="bold")
-    fig.tight_layout()
-    save_figure(fig, fname)
 
 
 def permeate_cations(df):
@@ -404,56 +374,112 @@ def permeate_cations(df):
     ]
 
 
-def richardson_extrapolation(
-    predicted_conc_perm_fine, predicted_conc_perm_coarse, r=2, p=ORDER
-):
-    """Estimate of the exact value from a fine and a coarse solution.
+def plot_change(ax, df, k):
+    """Change of the permeate concentration of cation k when an NFE is doubled.
 
-    Eq. (10) of Meana-Fernandez et al., Eng. Appl. Comput. Fluid Mech. 13 (2019) 359,
-    where the paper's phi_1 is the fine and phi_2 the coarse solution:
-    (r**p * fine - coarse) / (r**p - 1) = fine + (fine - coarse) / (r**p - 1),
-    the latter being their eq. (5), with the refinement ratio r = h_coarse / h_fine
-    (= NFE_fine / NFE_coarse) and the order of convergence p. The paper's eq. (7)-(9)
-    fit an apparent p from three meshes; here p = ORDER is assumed, as in eq. (5) (the
-    fit gives 1.0 to 1.1 for our data, see the AI usage log).
+    It is given in percent of the permeate concentration of the finest mesh.
+
+    The x-axis is the NFE before doubling, so a point says how much doubling from
+    this NFE changes the result. Each NFE has its own colour; the other two are at LOW
+    (solid) or at FINEST (dashed), and the band between the two curves shows how much
+    the other NFEs matter.
     """
-    return (r**p * predicted_conc_perm_fine - predicted_conc_perm_coarse) / (r**p - 1)
-
-
-def extrapolated_limit(df, k):
-    """Permeate concentration of cation k for infinite NFE_x, NFE_zbl and NFE_zm.
-
-    predicted_conc_perm(nfe_x, nfe_zbl, nfe_zm) is the permeate concentration [mM] of the
-    solve with these meshes. Starting from the finest solve, each direction is
-    extrapolated separately from its finest and next coarser mesh (the other two
-    directions at their finest), and the three corrections are added because the errors
-    of the directions add (checked on the z grid: the interaction is about 1e-5 mM).
-    """
-    x_fine, z_fine = max(df["nfe_x"]), max(Z_SCAN)
-
-    def predicted_conc_perm(nfe_x, nfe_zbl, nfe_zm):
-        rows = (
-            (df["nfe_x"] == nfe_x)
-            & (df["nfe_zbl"] == nfe_zbl)
-            & (df["nfe_zm"] == nfe_zm)
+    labels = [r"NFE$_x$", r"NFE$_{zbl}$", r"NFE$_{zm}$"]
+    colors = plt.cm.viridis(np.linspace(0.1, 0.8, len(labels)))
+    ticks = set()
+    finest = predicted_conc_perm(df, k, *FINEST)
+    for d, color in enumerate(colors):
+        curves = []
+        for bound, style, fill in [(LOW, "o-", color), (FINEST, "s--", "none")]:
+            # scan of NFE d with the other two at the bound
+            rows = np.all(
+                [df[c] == bound[i] for i, c in enumerate(MESH_COLUMNS) if i != d],
+                axis=0,
+            )
+            g = df[rows].sort_values(MESH_COLUMNS[d])
+            x, dy = successive_changes(g[MESH_COLUMNS[d]], g[f"permeate_conc_{k}"])
+            dy = 100 * dy / finest
+            ax.loglog(x, dy, style, color=color, mfc=fill, alpha=0.8)
+            curves.append(dy)
+            ticks.update(x)
+        ax.fill_between(x, *curves, color=color, alpha=0.15, lw=0)
+    for tol in TOLERANCES:
+        ax.axhline(100 * tol, color="k", ls=":")
+        ax.text(
+            0.55,
+            100 * tol * 1.1,
+            f"tolerance {100 * tol:g} %",
+            transform=ax.get_yaxis_transform(),
         )
-        return df.loc[rows, f"permeate_conc_{k}"].iloc[0]
-
-    finest = predicted_conc_perm(x_fine, z_fine, z_fine)
-    coarser = [  # next coarser mesh of NFE_x, NFE_zm and NFE_zbl
-        predicted_conc_perm(x_fine // 2, z_fine, z_fine),
-        predicted_conc_perm(x_fine, z_fine, z_fine // 2),
-        predicted_conc_perm(x_fine, z_fine // 2, z_fine),
-    ]
-    return finest + sum(
-        richardson_extrapolation(finest, coarse) - finest for coarse in coarser
+    leg = ax.legend(
+        handles=[
+            Line2D([], [], color=c, label=label) for c, label in zip(colors, labels)
+        ],
+        title="NFE doubled",
+        frameon=False,
+        loc="upper right",
     )
+    ax.add_artist(leg)
+    ax.legend(
+        handles=[
+            Line2D([], [], color="k", ls="-", marker="o", label=f"others at {LOW[0]}"),
+            Line2D(
+                [],
+                [],
+                color="k",
+                ls="--",
+                marker="s",
+                mfc="none",
+                label=rf"others at NFE$_x$ = {FINEST[0]}, NFE$_z$ = {FINEST[1]}",
+            ),
+        ],
+        title="NFE held",
+        frameon=False,
+        loc="lower right",
+        bbox_to_anchor=(1, 0.15),
+    )
+    ax.set_xlabel("NFE before doubling [-]")
+    set_plain_ticks(ax, "x", sorted(ticks))
+
+
+def plot_error(df, fname):
+    """(a) balance closure and (b, c) change of the permeate concentrations."""
+    apply_style()
+    cations = permeate_cations(df)
+    fig, axes = plt.subplots(1, 1 + len(cations), figsize=((1 + len(cations)) * 6.5, 6))
+    plot_closure(axes[0], df)
+    for ax, k in zip(axes[1:], cations):
+        plot_change(ax, df, k)
+        ax.text(0.5, 0.96, k, transform=ax.transAxes, ha="center", fontweight="bold")
+    axes[1].set_ylabel(r"|$\Delta$ conc.| on doubling [% of finest]")
+    ylims = [ax.get_ylim() for ax in axes[1:]]
+    axes[2].sharey(axes[1])
+    axes[1].set_ylim(min(lo for lo, _ in ylims), 1.5 * max(hi for _, hi in ylims))
+    for ax, letter in zip(axes, "abc"):
+        ax.text(0.0, 1.04, f"({letter})", transform=ax.transAxes, fontweight="bold")
+    fig.tight_layout()
+    save_figure(fig, fname)
+
+
+def predicted_conc_perm(df, k, nfe_x, nfe_zbl, nfe_zm):
+    """Permeate concentration [mM] of cation k from the solve with these meshes."""
+    rows = (
+        (df["nfe_x"] == nfe_x) & (df["nfe_zbl"] == nfe_zbl) & (df["nfe_zm"] == nfe_zm)
+    )
+    return df.loc[rows, f"permeate_conc_{k}"].iloc[0]
 
 
 def plot_selection(df, fname):
-    """Signed error of the permeate concentrations against the extrapolated limit."""
+    """Signed difference of the permeate concentrations from the finest mesh (FINEST).
+
+    The difference is 100 * (mesh - finest) / finest of the outlet permeate concentration, so a
+    tolerance band has the same height in every panel but a different size in mM.
+
+    One column per case, in the order of the data.
+    """
     apply_style()
     cations = permeate_cations(df)
+    cases = list(df["case"].unique())
     zm_values = sorted({zm for _, zm in Z_PAIRS})
     zbl_values = sorted({zbl for zbl, _ in Z_PAIRS})
     colors = dict(zip(zm_values, plt.cm.viridis(np.linspace(0.1, 0.8, len(zm_values)))))
@@ -462,43 +488,65 @@ def plot_selection(df, fname):
     hollow = {z: z != zbl_values[-1] for z in zbl_values}
     fig, axes = plt.subplots(
         len(cations) + 1,
-        1,
-        figsize=(1.4 * PANEL_SIZE[0], (len(cations) + 1) * PANEL_SIZE[1]),
+        len(cases),
+        figsize=(1.1 * PANEL_SIZE[0] * len(cases), (len(cations) + 1) * PANEL_SIZE[1]),
         sharex=True,
+        sharey="row",
+        squeeze=False,
     )
-    for ax, k in zip(axes, cations):
-        limit = extrapolated_limit(df, k)
-        # ICP error of the best estimate of the model value (the extrapolated limit)
-        for frac, alpha in [(ICP_UNCERTAINTY, 0.1), (0.1 * ICP_UNCERTAINTY, 0.2)]:
-            ax.axhspan(-frac * limit, frac * limit, color="k", alpha=alpha, lw=0)
-        ax.axhline(0, color="k", lw=1)
-        ax.set_ylabel(rf"{k} permeate $-$ limit [mM]")
-    for zbl, zm in Z_PAIRS:
-        g = df[(df["nfe_zbl"] == zbl) & (df["nfe_zm"] == zm)].sort_values("nfe_x")
-        kwargs = dict(
-            color=colors[zm],
-            marker="o",
-            ms=sizes[zbl],
-            mfc="none" if hollow[zbl] else colors[zm],
-            mew=2,
-            alpha=0.8,
+    for col, case in zip(axes.T, cases):
+        dc = df[df["case"] == case]
+        # band half-width in mM: the tolerance times the finest-mesh concentration
+        band = ", ".join(
+            f"{k} {max(TOLERANCES) * predicted_conc_perm(dc, k, *FINEST):.2g}"
+            for k in cations
         )
-        for ax, k in zip(axes, cations):
-            ax.semilogx(
-                g["nfe_x"],
-                g[f"permeate_conc_{k}"] - extrapolated_limit(df, k),
-                **kwargs,
+        col[0].set_title(
+            f"{case}\n" rf"outer band $\pm${100 * max(TOLERANCES):g} % = {band} mM"
+        )
+        for ax, k in zip(col, cations):
+            # linear within the tightest tolerance, logarithmic beyond it
+            ax.set_yscale("symlog", linthresh=100 * min(TOLERANCES))
+            for tol, alpha in zip(TOLERANCES, [0.1, 0.2]):
+                ax.axhspan(-100 * tol, 100 * tol, color="k", alpha=alpha, lw=0)
+            ax.axhline(0, color="k", lw=1)
+        for zbl, zm in Z_PAIRS:
+            g = dc[(dc["nfe_zbl"] == zbl) & (dc["nfe_zm"] == zm)].sort_values("nfe_x")
+            kwargs = dict(
+                color=colors[zm],
+                marker="o",
+                ms=sizes[zbl],
+                mfc="none" if hollow[zbl] else colors[zm],
+                mew=2,
+                alpha=0.8,
             )
-        axes[-1].loglog(g["nfe_x"], g["solve_time"], **kwargs)
-    axes[0].add_artist(
-        axes[0].legend(
+            for ax, k in zip(col, cations):
+                finest = predicted_conc_perm(dc, k, *FINEST)
+                ax.semilogx(
+                    g["nfe_x"],
+                    100 * (g[f"permeate_conc_{k}"] - finest) / finest,
+                    **kwargs,
+                )
+            col[-1].loglog(g["nfe_x"], g["solve_time"], **kwargs)
+        col[-1].set_xlabel(r"NFE$_x$ [-]")
+        set_plain_ticks(col[-1], "x", sorted(dc["nfe_x"].unique()))
+    for ax, k in zip(axes[:, 0], cations):
+        ax.set_ylabel(rf"{k} difference [%]")
+    axes[-1, 0].set_ylabel("Solve time [s]")
+    fig.supxlabel(
+        "difference = 100 (mesh $-$ finest) / finest, of the outlet permeate "
+        f"concentration; finest mesh = {FINEST}",
+        fontsize=10,
+    )
+    axes[0, 0].add_artist(
+        axes[0, 0].legend(
             handles=[Line2D([], [], color=c, label=zm) for zm, c in colors.items()],
             title=r"NFE$_{zm}$",
             frameon=False,
-            loc="upper right",
+            loc="lower left",
         )
     )
-    axes[0].legend(
+    axes[0, 0].legend(
         handles=[
             Line2D(
                 [],
@@ -515,11 +563,8 @@ def plot_selection(df, fname):
         ],
         title=r"NFE$_{zbl}$",
         frameon=False,
-        loc="upper center",
+        loc="lower center",
     )
-    axes[-1].set_ylabel("Solve time [s]")
-    axes[-1].set_xlabel(r"NFE$_x$ [-]")
-    set_plain_ticks(axes[-1], "x", sorted(df["nfe_x"].unique()))
     fig.tight_layout()
     save_figure(fig, fname)
 
@@ -534,5 +579,10 @@ if __name__ == "__main__":
 
     df_z = run_nfe_z_study()
     df_z.to_csv(HERE / "results" / "mass_balance_nfe_z_study.csv", index=False)
-    plot_error(df_z, HERE / "figures" / "mass_balance_nfe_z_error")
     plot_selection(df_z, HERE / "figures" / "mass_balance_nfe_selection")
+    for case in df_z["case"].unique():
+        name = case.replace("+", "_").replace(" ", "_")
+        plot_error(
+            df_z[df_z["case"] == case],
+            HERE / "figures" / f"mass_balance_nfe_z_error_{name}",
+        )

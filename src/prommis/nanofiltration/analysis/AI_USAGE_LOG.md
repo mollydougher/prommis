@@ -325,6 +325,128 @@ mesh size, with a reference line at the 3 % ICP measurement error.
 - Results were produced in chunks (one process per mesh) because of the shell time limit
   and combined; the script itself runs everything serially.
 
+### 2026-12-08: finest mesh as the reference, absolute tolerances (Claude, at the author's direction)
+After discussing the NFE analysis with the advisor, the author asked to drop the Richardson
+extrapolation and compare every mesh with the finest mesh instead, and to replace the 3 %
+ICP error target with absolute tolerances (solver precision 1e-8, or 1e-4 if that is too tight).
+- `01_mass_balance_nfe_study.py` (Claude): removed `richardson_extrapolation`,
+  `extrapolated_limit`, `ORDER` and `ICP_UNCERTAINTY`; new `FINEST = (160, 40, 40)`,
+  `TOLERANCES = [1e-1, 1e-2]` mM (first 1e-1 and 1e-4, changed at the author's request once
+  1e-4 proved unreachable) and a small `predicted_conc_perm(df, k, nfe_x, nfe_zbl,
+  nfe_zm)`. `plot_selection` plots the permeate concentration minus the one at `FINEST`
+  (symlog y-axis, linear inside the tightest tolerance); `plot_successive_change` draws the
+  tolerances instead of the ICP lines. The three solves that only fed the extrapolation
+  ((80, 40, 40), (160, 40, 20), (160, 20, 40)) are no longer run: 61 solves instead of 64,
+  660 s of solve time instead of 850 s (finest mesh 97 s).
+- Author then asked to add the pairs (NFE_zbl, NFE_zm) = (20, 40), (40, 20), (40, 40) to the
+  selection figure (`Z_PAIRS` now has 10 pairs; (20, 20) was already there). The finest mesh
+  is now one of the pairs, so its separate run was removed. 8 new solves (NFE_x = 5, 20 and
+  80) plus 3 earlier solves restored from the committed CSV gave 72 rows, all converged on the
+  first attempt, closure <= 4.6e-12 mol/h. Both z = 40 pairs reach the finest mesh within
+  0.017 mM (Na) and 0.033 mM (Ca) at NFE_x = 80; (20, 40) at NFE_x = 160 is within 0.0004 mM
+  (Na) and 0.005 mM (Ca).
+- Author then asked to redraw the concentration panel of `mass_balance_nfe_z_error.png` as the
+  change that doubling an NFE brings, plotted at the NFE before doubling (so a point reads
+  "from here, doubling changes the result by this much"), with the other two NFEs at a low
+  and at a high set to bound the dependence on them. Claude: `successive_changes` returns the
+  coarser mesh; new `plot_change` (Na and Ca as separate panels (b), (c), one colour per
+  doubled NFE, others at 5 (solid) or at NFE_x = 160, NFE_z = 40 (dashed, hollow markers),
+  shaded between the two, tolerance lines at 0.1 and 0.01 mM); `LOW`, `MESH_COLUMNS` and
+  `SCANS` define the scans and `run_nfe_z_study` runs the 8 meshes the CSV lacked ((5,5,20),
+  (5,5,40), (5,20,5), (5,40,5), (160,5,40), (160,10,40), (160,40,5), (160,40,10); 80 rows, all
+  converged first attempt, closure <= 4.6e-12 mol/h). The low and high curves differ by less
+  than 1 % (Na and Ca), so the errors of the three directions are independent here.
+- The Richardson description above (2026-12-03) is superseded by this change; the observed
+  orders of convergence quoted there remain valid.
+- The CSV was cut to the 61 rows from the previous run and the two figures were re-plotted
+  from it, so the solve times are those of the previous run; re-running the script refreshes them.
+- Finding, for the author to decide on: with first-order convergence the NFE_x = 80 mesh
+  is already 0.02 to 0.03 mM from NFE_x = 160, and the finest mesh itself is about 0.07 to
+  0.08 mM from the extrapolated limit. So no plotted mesh other than the reference is within
+  1e-4 mM (or 1e-8 mM) of it, Na is never within 1e-2 mM, and Ca only is for NFE_zm = 20 at
+  NFE_x = 40 (opposite-sign NFE_x and NFE_zm errors cancelling). The author therefore set the
+  bands to 0.1 and 0.01 mM for now.
+
+### 2026-12-09: low / high concentration cases, relative tolerances, finest mesh (160, 80, 80) (Claude, at the author's direction)
+Continuing the NFE_z study of 2026-12-08, the author asked for low and high concentration cases and
+relative tolerances; after the first results the author noted that the closure error might come from
+the 1e-10 diafiltrate specification, and asked to solve with the original diafiltrate and feed
+concentrations that make the combined feeds 50 and 200 mM, to keep the figure case studies and
+make the finest mesh (160, 80, 80), and asked how the percent y-axis of the selection figure
+comes about.
+- Author asked to drop the diafiltrate from the NFE_z study (feed flow 12.5 + 3.75,
+  diafiltrate flow and concentrations 1e-10, so the feed concentrations are those of the
+  overall feed) and to repeat it for Na + Ca at a low (50 mM) and a high (200 mM) concentration
+  of each cation (Cl by electroneutrality), with the low case in the left column and the high
+  case in the right column of the selection figure. Claude: `FEED_ONLY_FLOWS`, `Z_CASES`
+  (two cases, so both cations are at the same concentration; the mixed cases were not run),
+  a `flows` argument of `run_study`, `nfe_z_meshes` (the 80 meshes per case, now also used by
+  `run_nfe_z_study`), a column per case in `plot_selection` and one `mass_balance_nfe_z_error_*`
+  figure per case (the unsuffixed figure of the diafiltrate case was removed; its results stay
+  in the findings above and in the git history). The main NFE_x study keeps its diafiltrate case.
+  160 solves in all, all converged on the first attempt; closure is not at round-off here:
+  the largest error (Cl) is 2e-10 to 1.1e-9 mol/h for every mesh of the 50 mM case and 3e-8 to
+  5.2e-8 mol/h at NFE_x = 5 of the 200 mM case (below 1e-11 mol/h at the other NFE_x), i.e.
+  1e-10 to 5e-9 of the inlet Cl flow, which looks like the solver's convergence tolerance
+  (cause not checked); it changes the concentrations by far less than 1e-4 mM. The sums
+  of solve time are 1316 s (50 mM) and 1361 s (200 mM), the finest mesh takes 106 and 111 s
+  (runs were made 3 to 4 at a time, so these are upper bounds). The solver has no trouble with
+  the 1e-10 diafiltrate.
+- Findings: within 0.1 mM of the finest mesh, 45 of the 79 other meshes of the 50 mM case
+  pass for both cations (cheapest: NFE_x = 10 with NFE_z = 5), but only 5 of the 200 mM case
+  (cheapest: (80, 20, 40)); within 0.01 mM it is 6 and 1 ((160, 20, 40)). The 50 mM case is looser
+  because the same absolute band is 0.27 % of its Na permeate (36.5 mM) against 0.06 % of the
+  200 mM case (179.0 mM). For Na at 50 mM several meshes pass through a sign change of the
+  total difference, i.e. cancellation of the NFE_x and NFE_zm errors.
+- Author then asked for relative tolerances so the two concentrations can be compared:
+  `TOLERANCES = [1e-3, 1e-4]` (0.1 % and 0.01 % of the finest-mesh permeate concentration;
+  the second band is Claude's reading of "tolerances"), applied to the selection figure (signed
+  difference in percent of the finest mesh, symlog axis linear inside 0.01 %) and to the
+  doubling-change panels (percent of the finest mesh); the absolute bands of the previous
+  bullets are superseded. The closure panel got a lower y limit so that its legends sit in
+  empty space.
+- Findings with the relative tolerances: within 0.1 % of the finest mesh 16 of the 79 other
+  meshes of the 50 mM case and 9 of the 200 mM case pass for both cations (cheapest (40, 5, 10)
+  at 5.3 s and (40, 5, 20) at 8.6 s, both partly through cancellation of the NFE_x and NFE_zm
+  errors); within 0.01 % only (160, 20, 40) passes in each case. Reading the doubling changes
+  (first order, others at the finest) the NFE needed for 0.1 % is NFE_x about 35 and NFE_zm
+  about 17 (50 mM) or 35 (200 mM), NFE_zbl about 5; with tol/3 per direction NFE_x about 100,
+  NFE_zm about 50 (50 mM) or 105 (200 mM). The last values are above NFE_zm = 40 of the finest
+  mesh, which is therefore itself about 0.08 % (50 mM, Ca) and 0.18 % (200 mM, Ca) from the
+  first-order limit in NFE_zm alone.
+- Second round (same day), after the no-diafiltrate results above:
+- `01_mass_balance_nfe_study.py` (Claude): removed `FEED_ONLY_FLOWS` and the `flows` argument of
+  `run_study`; `DIAFILTRATE` (Na 14, Ca 3, Cl 20 mM, original flows) and `feed_for_combined`,
+  which gives the feed concentrations whose flow-weighted mix with the diafiltrate is 50 or
+  200 mM of each cation (Cl feed = Na + 2 Ca): Na 60.8 / 255.8, Ca 64.1 / 259.1, Cl 189.0 /
+  774.0 mM. The feeds are higher than the targets because the diafiltrate is dilute. New
+  `Z_FINE = 80` and `FINEST = (160, 80, 80)`; 80 is added to the NFE_zbl and NFE_zm scans, while
+  `Z_PAIRS` and the z grid are unchanged (92 meshes per case instead of 80).
+- Selection figure: the y-value is 100 (mesh - finest) / finest of the outlet permeate
+  concentration, so a relative band is equally tall in every panel but a different number of mM
+  per cation and case; each column title gives the outer (0.1 %) band in mM (50 mM: Na 0.037,
+  Ca 0.023; 200 mM: Na 0.18, Ca 0.083). The y-label is now "Na / Ca difference [%]" with the
+  definition and the finest mesh in a footnote (a longer label overlapped between rows).
+- (160, 80, 80) takes 4 GB and over 3 minutes, more than the VM allows (3.9 GB, 180 s per call;
+  (80, 80, 80) measured 2.1 GB, 96 s), so the author ran script 01 on their computer.
+- Results: 184 solves (2 cases x 92 meshes), all converged; finest mesh 180 s (50 mM) and 187 s
+  (200 mM), sums of solve time 2177 s and 2278 s. Closure is unchanged by the original
+  diafiltrate: largest error (Cl) 1.1e-9 mol/h (50 mM) and 5.2e-8 mol/h (200 mM), so the 1e-10
+  specification was not its cause (the solver tolerance is still the likely one, not checked).
+  `results/mass_balance_nfe_study.csv` was re-run too: permeate concentrations are identical, only
+  the solve times changed.
+- Findings: within 0.1 % of the finest mesh for both cations 22 of the 91 other meshes of the
+  50 mM case pass (cheapest (20, 5, 10), 2.3 s) and 13 of the 200 mM case (cheapest (40, 10, 40),
+  14 s); within 0.01 % it is 2 ((160, 20, 80) and (160, 40, 80)) and 1 ((160, 40, 80)). NFE_zm
+  sets the floor now that the reference has NFE_zm = 80: the Na difference of meshes with
+  NFE_zm <= 20 stays at 0.07 to 1 % at every NFE_x in the 200 mM case, and the 200 mM case needs NFE_zm = 40
+  where the 50 mM case passes at NFE_zm = 10 through partial cancellation of the NFE_x and NFE_zm
+  errors. NFE_zbl has little effect. The reference is itself not converged (error likely
+  first-order in NFE_zm), so passing the 0.01 % band is only meaningful if its own error is
+  smaller; not yet checked.
+- The three notes were taken as written; only the choice to apply the same 0.1 % and 0.01 %
+  relative tolerances as before is Claude's.
+
 ## Planned / not yet done
 - NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study for the other case studies.
 - Re-run the parameter sweep, regenerate H/S surrogates, final comparison to data.
