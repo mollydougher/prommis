@@ -23,9 +23,18 @@ from converged (compared to the experimental measurement error).
 Outputs (written next to this file):
     results/mass_balance_nfe_study.csv, figures/mass_balance_nfe_study.png
     results/mass_balance_nfe_z_study.csv
-    figures/mass_balance_nfe_z_error.png, figures/mass_balance_nfe_selection.png
+    figures/mass_balance_nfe_z_error_<case>.png, figures/mass_balance_nfe_selection.png
+
+Run options (python 01_mass_balance_nfe_study.py --help):
+    --studies main z   which studies to run (default both)
+    --jobs N           solve N meshes of the NFE_z study at once, in separate processes
+    --mem-gb G         keep the estimated memory of the running solves below G (the finest
+                       mesh needs about 4 GB)
+    --param-scale F    multiply every Phi and Dm/l by F; the outputs get the suffix _phi_dml_xF
 """
 
+import argparse
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from itertools import product
 from pathlib import Path
 from time import perf_counter
@@ -44,6 +53,8 @@ from prommis.nanofiltration.analysis.figure_style import (
     set_plain_ticks,
 )
 from prommis.nanofiltration.analysis.build_model import (
+    DEFAULT_DM_OVER_L,
+    DEFAULT_PHI,
     build_and_solve,
     closure_metrics,
     outlet_quantities,
@@ -114,7 +125,14 @@ Z_CASES = {
 }
 
 
-def run_study(cases=CASES, nfe_x_values=NFE_X_VALUES, z_meshes=((NFE_Z, NFE_Z),)):
+def run_study(
+    cases=CASES,
+    nfe_x_values=NFE_X_VALUES,
+    z_meshes=((NFE_Z, NFE_Z),),
+    param_scale=1.0,
+):
+    """Solve every case on every mesh; `param_scale` multiplies all Phi and Dm/l."""
+    phi = {k: param_scale * v for k, v in DEFAULT_PHI.items()}
     rows = []
     for name, (cations, feed, diafiltrate) in cases.items():
         conc = {"feed": feed, "diafiltrate": diafiltrate}
@@ -128,6 +146,8 @@ def run_study(cases=CASES, nfe_x_values=NFE_X_VALUES, z_meshes=((NFE_Z, NFE_Z),)
                 nfe_x=nfe_x,
                 nfe_zbl=nfe_zbl,
                 nfe_zm=nfe_zm,
+                phi=phi,
+                dm_over_l=param_scale * DEFAULT_DM_OVER_L,
                 use_surrogates=False,
             )
             row = {
@@ -287,15 +307,53 @@ def nfe_z_meshes():
     return sorted(meshes)
 
 
-def run_nfe_z_study(cases=Z_CASES):
+def mesh_memory_gb(nfe_x, nfe_zbl, nfe_zm):
+    """Rough memory of one solve, from (160, 40, 40) ~ 2.2 GB and (80, 80, 80) ~ 2.1 GB."""
+    return 1.7e-4 * nfe_x * (nfe_zbl + nfe_zm)
+
+
+def solve_mesh(task):
+    name, case, x, zbl, zm, param_scale = task
+    return run_study({name: case}, [x], [(zbl, zm)], param_scale)
+
+
+def run_tasks(tasks, jobs=1, mem_gb=None):
+    """Results of `solve_mesh` for each task, in the order of the tasks.
+
+    With `jobs` > 1 the tasks run in separate processes, largest mesh first, never more than
+    `jobs` at once and (if `mem_gb` is given) never with more than `mem_gb` of estimated memory
+    in use, unless a single task needs more.
+    """
+    if jobs == 1:
+        return [solve_mesh(t) for t in tasks]
+    order = sorted(range(len(tasks)), key=lambda i: -mesh_memory_gb(*tasks[i][2:5]))
+    limit = np.inf if mem_gb is None else mem_gb
+    running, results, used = {}, {}, 0.0
+    with ProcessPoolExecutor(jobs) as pool:
+        while order or running:
+            while order and len(running) < jobs:
+                need = mesh_memory_gb(*tasks[order[0]][2:5])
+                if running and used + need > limit:
+                    break  # wait for memory so that the large meshes are not starved
+                i = order.pop(0)
+                running[pool.submit(solve_mesh, tasks[i])] = (i, need)
+                used += need
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            for f in done:
+                i, need = running.pop(f)
+                used -= need
+                results[i] = f.result()
+    return [results[i] for i in range(len(tasks))]
+
+
+def run_nfe_z_study(cases=Z_CASES, param_scale=1.0, jobs=1, mem_gb=None):
     """Every mesh of `nfe_z_meshes` for every case, without percent changes."""
-    df = pd.concat(
-        [
-            run_study({name: case}, [x], [(zbl, zm)])
-            for name, case in cases.items()
-            for x, zbl, zm in nfe_z_meshes()
-        ]
-    )
+    tasks = [
+        (name, case, x, zbl, zm, param_scale)
+        for name, case in cases.items()
+        for x, zbl, zm in nfe_z_meshes()
+    ]
+    df = pd.concat(run_tasks(tasks, jobs, mem_gb))
     # percent changes only make sense along the NFE_x scan, so they are not kept
     return df.drop(columns=[c for c in df if c.startswith("pct_change")])
 
@@ -469,7 +527,7 @@ def predicted_conc_perm(df, k, nfe_x, nfe_zbl, nfe_zm):
     return df.loc[rows, f"permeate_conc_{k}"].iloc[0]
 
 
-def plot_selection(df, fname):
+def plot_selection(df, fname, param_scale=1.0):
     """Signed difference of the permeate concentrations from the finest mesh (FINEST).
 
     The difference is 100 * (mesh - finest) / finest of the outlet permeate concentration, so a
@@ -535,7 +593,8 @@ def plot_selection(df, fname):
     axes[-1, 0].set_ylabel("Solve time [s]")
     fig.supxlabel(
         "difference = 100 (mesh $-$ finest) / finest, of the outlet permeate "
-        f"concentration; finest mesh = {FINEST}",
+        f"concentration; finest mesh = {FINEST}"
+        + (f"; Phi and Dm/l x {param_scale:g}" if param_scale != 1 else ""),
         fontsize=10,
     )
     axes[0, 0].add_artist(
@@ -570,19 +629,40 @@ def plot_selection(df, fname):
 
 
 if __name__ == "__main__":
-    (HERE / "results").mkdir(exist_ok=True)
-    (HERE / "figures").mkdir(exist_ok=True)
-    df = run_study()
-    df.to_csv(HERE / "results" / "mass_balance_nfe_study.csv", index=False)
-    plot_nfe_x_study(df, HERE / "figures" / "mass_balance_nfe_study")
-    print(df.T.to_string())
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument(
+        "--studies", nargs="+", choices=["main", "z"], default=["main", "z"]
+    )
+    parser.add_argument(
+        "--jobs", type=int, default=1, help="processes for the NFE_z study"
+    )
+    parser.add_argument(
+        "--mem-gb", type=float, help="memory budget for the running solves"
+    )
+    parser.add_argument("--param-scale", type=float, default=1.0)
+    args = parser.parse_args()
+    suffix = "" if args.param_scale == 1 else f"_phi_dml_x{args.param_scale:g}"
+    results, figures = HERE / "results", HERE / "figures"
+    results.mkdir(exist_ok=True)
+    figures.mkdir(exist_ok=True)
 
-    df_z = run_nfe_z_study()
-    df_z.to_csv(HERE / "results" / "mass_balance_nfe_z_study.csv", index=False)
-    plot_selection(df_z, HERE / "figures" / "mass_balance_nfe_selection")
-    for case in df_z["case"].unique():
-        name = case.replace("+", "_").replace(" ", "_")
-        plot_error(
-            df_z[df_z["case"] == case],
-            HERE / "figures" / f"mass_balance_nfe_z_error_{name}",
+    if "main" in args.studies:
+        df = run_study(param_scale=args.param_scale)
+        df.to_csv(results / f"mass_balance_nfe_study{suffix}.csv", index=False)
+        plot_nfe_x_study(df, figures / f"mass_balance_nfe_study{suffix}")
+        print(df.T.to_string())
+
+    if "z" in args.studies:
+        df_z = run_nfe_z_study(
+            param_scale=args.param_scale, jobs=args.jobs, mem_gb=args.mem_gb
         )
+        df_z.to_csv(results / f"mass_balance_nfe_z_study{suffix}.csv", index=False)
+        plot_selection(
+            df_z, figures / f"mass_balance_nfe_selection{suffix}", args.param_scale
+        )
+        for case in df_z["case"].unique():
+            name = case.replace("+", "_").replace(" ", "_")
+            plot_error(
+                df_z[df_z["case"] == case],
+                figures / f"mass_balance_nfe_z_error_{name}{suffix}",
+            )

@@ -447,6 +447,49 @@ comes about.
 - The three notes were taken as written; only the choice to apply the same 0.1 % and 0.01 %
   relative tolerances as before is Claude's.
 
+### 2026-12-09: halved Phi and Dm/l, local parallel runs (Claude, at the author's direction)
+Author asked to check whether the extremes of Phi and Dm/l change the NFE findings, starting
+with all parameters halved and the selection figure duplicated with the halving in the file
+name, and for options to run the NFE_z study in parallel on the author's computer.
+- `01_mass_balance_nfe_study.py` (Claude): command line options `--studies main z`, `--jobs N`,
+  `--mem-gb G` and `--param-scale F`. `run_study` takes `param_scale` and multiplies every entry
+  of `DEFAULT_PHI` and `DEFAULT_DM_OVER_L` by it; with F != 1 the CSVs and figures get the suffix
+  `_phi_dml_xF` (e.g. `mass_balance_nfe_selection_phi_dml_x0.5.png`) and the selection figure
+  footnote names the factor. `run_nfe_z_study` builds one task per (case, mesh) and `run_tasks`
+  runs them in separate processes, largest mesh first, at most `--jobs` at once and, if
+  `--mem-gb` is given, with the estimated memory (`mesh_memory_gb` = 1.7e-4 GB x NFE_x x
+  (NFE_zbl + NFE_zm), from the 2.2 GB and 2.1 GB measured for (160, 40, 40) and (80, 80, 80)) below
+  the budget; the rows are returned in task order. Solve times measured in parallel are upper
+  bounds. Not run end to end here (VM): checked on 5 small meshes that parallel and serial runs
+  give the same permeate concentrations.
+- The author suggested that the H (and S) initialization guesses might also need halving.
+  Claude checked with halved parameters at (10, 10, 10) and (40, 10, 10): both cases converge on
+  the first attempt with the unchanged guesses (H = 4.7 / 4.7, sieving 0.8 for Na and 0.5 for Ca;
+  the ladder lowers H on failure, S is not varied). The halved sieving coefficients are lower
+  (Na 0.31 and Ca 0.11 at 50 mM, against 0.73 and 0.46) and the applied pressure higher (8.0
+  against 5.1 bar at 50 mM, 23.6 against 13.8 bar at 200 mM), so the guesses were left unchanged;
+  failed attempts, if any on the full mesh set, show in the `attempts` column.
+- Results of the author's run (`--studies z --param-scale 0.5 --jobs 4 --mem-gb 12`): 184 solves
+  (2 cases x 92 meshes), all converged on the first attempt, so the H and S guesses did not need
+  halving; finest mesh 209 s (50 mM) and 221 s (200 mM) with 4 solves in parallel. Outputs:
+  `results/mass_balance_nfe_z_study_phi_dml_x0.5.csv`,
+  `figures/mass_balance_nfe_selection_phi_dml_x0.5.png` and the two per-case error figures with the
+  same suffix. Closure is at round-off (<= 5.5e-12 mol/h) for every mesh, unlike the unscaled run
+  (<= 1.1e-9 and 5.2e-8 mol/h), so the closure error of the unscaled cases depends on the parameters
+  and not on the solver tolerance alone (cause not checked).
+- Findings: the halved permeate concentrations are Na 15.67 and Ca 5.35 mM (50 mM case, reference
+  mesh) and Na 92.68 and Ca 32.48 mM (200 mM), against about 36.5 / 23.1 and 178.9 / 82.8 mM; the 0.1 %
+  band is correspondingly 0.016 / 0.0054 mM and 0.093 / 0.032 mM. Within 0.1 % of the finest mesh for both
+  cations 5 of the 91 other meshes of the 50 mM case pass (cheapest (40, 40, 40), 26 s) and 7 of the
+  200 mM case (cheapest (80, 20, 40), 40 s), against 22 and 13 with the unscaled parameters; within
+  0.01 % only (160, 40, 80) passes in each case (and (160, 20, 80) in the 50 mM case, unscaled).
+  The picture is the same as before: NFE_zm sets the floor, NFE_zm <= 20 stays 0.05 to 1 % from the
+  finest mesh at NFE_x = 160 (Na 0.05 and 0.33 %, Ca 0.37 and 0.67 % at NFE_zm = 20, 200 and 50 mM),
+  and NFE_zbl has little effect. The halved parameters need a finer mesh (at least NFE_zm = 40 and
+  NFE_x = 40 to 80). At NFE_zm = 40 the difference from NFE_zm = 80 is 0.02 to 0.2 %, so by first-order
+  convergence the finest mesh is itself about 0.1 to 0.2 % from the NFE_zm limit for the 50 mM case, which is as
+  large as the 0.1 % band; not checked directly.
+
 ## Planned / not yet done
 - NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study for the other case studies.
 - Re-run the parameter sweep, regenerate H/S surrogates, final comparison to data.
