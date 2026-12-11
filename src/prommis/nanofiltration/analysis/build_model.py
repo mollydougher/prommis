@@ -12,10 +12,11 @@ study and also for the sensitivity analysis that estimates the model parameters
 (Phi and Dm/l).
 
 By default the module is initialized with the concentration-dependent surrogates.
-Until the surrogates are re-fit, the NFE and parameter analyses should instead
-set ``use_surrogates=False``, which initializes with constant guesses for the
-sieving and partition coefficients and loops through (H_feed, H_perm) pairs until
-a solve succeeds. These solves are then used to re-fit, and check, the surrogates.
+The NFE, parameter and surrogate re-fit analyses instead set ``use_surrogates=False``,
+which initializes with constant guesses for the sieving and partition coefficients and
+loops through (H_feed, H_perm) pairs until a solve succeeds, so that their results do
+not depend on the surrogates. The solves of ``04_initialization_surrogates.py`` are
+used to re-fit, and check, the surrogates.
 
 Units: flows in m3/h and concentrations in mol/m3 (mM), so molar flows are
 in mol/h.

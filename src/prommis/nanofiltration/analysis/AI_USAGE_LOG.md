@@ -558,9 +558,51 @@ Author ran `02_parameter_sweep.py --jobs 5 --verify-every 10` (the `01` single-s
   same diagonal Phi against Dm/l trade-off. Cl Phi, cation Phi and Dm/l remain non-identifiable from these data,
   and the Cl Phi 0.05 / 0.1 results and the default parameters are unchanged.
 
+### 2026-12-11: re-fit of the H and S surrogates for the initialization (Claude, at the author's direction)
+Author asked to move the surrogate fits of `plot_Donnan_potentials` (`multi_component_analysis.py`, branch
+`revise-partitioning`) to this branch, with the identified parameters (Phi_Cl 0.05, Phi +1 0.75, +2 0.4,
++3 0.0001, Dm/l 60), as one figure (3 rows, 1 column, shared x-axis, one legend) called
+`H_and_S_fitted_surrogates_for_initialization.png`. Claude read the original (single-salt cases at 10 to 200
+mM, average local H on the feed and permeate sides over the module length, overall observed sieving, fits of
+y = a exp(b x) + c per valence with `curve_fit`) and asked four questions; the author chose the (40, 5, 20)
+mesh, writing a CSV and (first) updating the model file, no equations on the figure, and the repo colors
+(Okabe-Ito) with the o, v, ^ markers.
+- `04_initialization_surrogates.py` (Claude, from `plot_Donnan_potentials`): `solve_case` solves one single-salt
+  case with `build_and_solve(use_surrogates=False)` (default Phi, Dm/l and water flux, feed 16.25 m3/h,
+  diafiltrate 1e-10), `calculate_average_local_variable` averages a local variable over the module length (not the inlet) as
+  `get_model_averages` did, `run_solves` runs the 33 solves in `--jobs` processes and keeps
+  `results/initialization_surrogate_data.csv` up to date (finished solves are skipped), `fit_surrogates` fits
+  a, b, c per valence for H (feed), H (permeate) and S with the author's starting values (3, -0.1, 0.3 and
+  -3, -0.1, 0.3) and writes `results/initialization_surrogate_fits.csv` with the RMSE, and `plot_surrogates`
+  draws the figure (dashed fits over the measured range).
+  Names and order follow the author's notes: `REGRESSION_GUESSES` (starting values) with `Y_LABELS`, helper
+  `calculate_average_local_variable`, and observed sieving as the top row of the figure.
+- All 33 solves converged. The default single-cation pressure rule (20 bar for these La feeds) did not converge
+  for LaCl3 at 125, 150 and 175 mM within the attempts; 15 bar (125 mM) and 10 bar (150 and 175 mM)
+  converge, so these three are set in `INITIAL_PRESSURES` (found by trying 5, 10, 15 and 30 bar).
+- Fits (2 significant figures; RMSE of H up to 1.3 for La permeate side, below 0.004 for S): the new values
+  are close to the old ones, which supports that the conservative discretization changed the surrogates
+  little. S: +1 (-0.72, -0.023, 0.71), +2 (-0.34, -0.033, 0.53), +3 (-0.055, -0.012, 0.082). H feed: +1
+  (6.2, -0.065, 0.44), +2 (3.1, -0.064, 0.24), +3 (2, -0.064, 0.11). H permeate: +1 (110, -0.13, 0.95), +2
+  (18, -0.09, 0.48), +3 (100, -0.085, 2.2).
+- `multi_component_diafiltration.py` (Claude, outside `analysis/`): the hard-coded a, b, c of the S and H
+  surrogates in `_initialize` were replaced by these values (the 4 tests of `test_multi_component_diafiltration.py`
+  and 17 of the property package passed), then reverted at the author's request, who wants the updated
+  parameters in a separate commit. The model file is unchanged here; the values above (and the fits CSV) are
+  what to put there.
+- Check (VM, with the new values temporarily in the model file): initializing the 33 cases with the new
+  surrogates (single attempt, default pressure) converges
+  for all Ca, all La up to 100 mM and Na except 40 and 50 mM; the converged solutions equal the constant-guess
+  ones (difference of S below 1e-15). Na 40 and 50 mM also fail with the old coefficients, and La 125 to
+  200 mM fail at the default 20 bar start (a pressure window issue, not the surrogates; not checked with the old
+  coefficients).
+- `build_model.py`: the module docstring no longer says "until the surrogates are re-fit"; it says the analyses use
+  `use_surrogates=False` so that their results do not depend on the surrogates, and that the solves of `04` are
+  used to re-fit and check them (true whether or not the new values are in the model file yet).
+
 ## Planned / not yet done
 - NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study for the other case studies.
-- Re-run the parameter sweep, regenerate H/S surrogates, final comparison to data.
+- Final comparison to data with the identified parameters; pressure ladder for the cases whose default start fails (Na 40 and 50 mM and La above 100 mM with the surrogates).
 - Formalize the multiple-solutions check (`stop_at_first=False`, full-state comparison
   across starting pressures and guesses, as done ad hoc for Li+Co at NFE = 10) and run
   it for every case study. The NFE study itself stops at the first successful solve.
