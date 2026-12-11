@@ -564,11 +564,11 @@ class MultiComponentDiafiltrationInitializer(InitializerBase):
                         S_guess = self._constant_guess(self.config.sieving_guess, k)
                         if S_guess is None:
                             if value(charge[k]) == 3:
-                                params = {"a": -0.056, "b": -0.013, "c": 0.083}
+                                params = {"a": -0.055, "b": -0.012, "c": 0.082}
                             elif value(charge[k]) == 2:
-                                params = {"a": -0.34, "b": -0.034, "c": 0.53}
+                                params = {"a": -0.34, "b": -0.033, "c": 0.53}
                             elif value(charge[k]) == 1:
-                                params = {"a": -0.71, "b": -0.025, "c": 0.7}
+                                params = {"a": -0.72, "b": -0.023, "c": 0.71}
                             S_guess = (
                                 params["a"] * exp(params["b"] * value(conc_f_tot[t, k]))
                                 + params["c"]
@@ -710,11 +710,11 @@ class MultiComponentDiafiltrationInitializer(InitializerBase):
                                 feed_params = {"a": 2, "b": -0.064, "c": 0.11}
                                 perm_params = {"a": 100, "b": -0.085, "c": 2.2}
                             elif value(charge[k]) == 2:
-                                feed_params = {"a": 3.1, "b": -0.064, "c": 0.23}
-                                perm_params = {"a": 18, "b": -0.09, "c": 0.47}
+                                feed_params = {"a": 3.1, "b": -0.064, "c": 0.24}
+                                perm_params = {"a": 18, "b": -0.09, "c": 0.48}
                             elif value(charge[k]) == 1:
-                                feed_params = {"a": 6.1, "b": -0.064, "c": 0.44}
-                                perm_params = {"a": 110, "b": -0.13, "c": 0.93}
+                                feed_params = {"a": 6.2, "b": -0.065, "c": 0.44}
+                                perm_params = {"a": 110, "b": -0.13, "c": 0.95}
                         if H_feed is None:
                             H_feed = (
                                 feed_params["a"]

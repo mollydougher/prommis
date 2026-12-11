@@ -606,3 +606,28 @@ mesh, writing a CSV and (first) updating the model file, no equations on the fig
 - Formalize the multiple-solutions check (`stop_at_first=False`, full-state comparison
   across starting pressures and guesses, as done ad hoc for Li+Co at NFE = 10) and run
   it for every case study. The NFE study itself stops at the first successful solve.
+### 2026-12-11: surrogate coefficients in the model, single-salt validation figure (Claude, at the author's direction)
+Author committed the `04` work and asked to put the new surrogate coefficients into the model and to
+recreate `permeate_conc_data_comparison_single_salts.png` from `data_comparison_plots`
+(`multi_component_analysis.py`, branch `revise-partitioning`) with the new data, using the new colors and
+markers per cation but keeping the open (measured) and transparent closed (predicted) markers.
+- `multi_component_diafiltration.py` (Claude, outside `analysis/`): the S and H surrogate coefficients of
+  `_initialize` are the values of `results/initialization_surrogate_fits.csv` at 2 significant figures (the
+  La H values are unchanged at that precision); the 4 tests of `test_multi_component_diafiltration.py` pass.
+- `05_single_salt_validation.py` (Claude, from `data_comparison_plots`): the predicted permeate concentrations
+  are read from the parameter sweep CSVs at the identified parameters (`DEFAULT_PHI`, `DEFAULT_DM_OVER_L`; Phi_Cl
+  0.05, Dm/l 60), the measured ones from the same files, so there are no new solves. Predicted values are closed
+  circles with alpha 0.6 (marker size 10 as in the original) and measured values open squares with thin error bars
+  (0.8 pt lines, small caps) of 3 % of the permeate concentration (ICP-OES) and 0.93 % of the feed concentration
+  (a conductivity probe error, as in the original). The author compared the alternatives Claude tried (error bars on open circles, a shaded
+  band, shaded ovals behind the points) and chose the squares with thin bars, because the shape separates measured
+  from predicted values and the bars are not lost inside the markers for the larger errors; for Ca, La and
+  low-concentration Na the bars are still mostly inside the squares. The y = x line and the inset for the La range
+  are kept; colors are the Tol bright blue, red and green of the original figure (set in the script, not in
+  `figure_style`, because the author found the repo palette's yellow hard to see, first with the shaded versions and then in general). The legend follows
+  the original: a circle in each cation's color, an open black square (measured) and a closed transparent black
+  circle (predicted); the cations differ by color only (the author found per-cation shapes confusing).
+- At the identified parameters the sweep metrics are: Na MAE 2.08 mM, MAPE 7.6 %, RMS z 3.9; Ca 0.343 mM, 5.2 %,
+  2.4; La 0.037 mM, 10.0 %, 3.9. Na is predicted below the measured value at high feed (about 4 mM low at 91 mM),
+  as expected since the grid-best Na point is Phi 0.6 with Dm/l 80 (MAE 1.38 mM).
+
