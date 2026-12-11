@@ -55,7 +55,13 @@ DEFAULT_WATER_FLUX = 0.02  # m3/m2/h (20 LMH)
 # constant guess by valence
 SIEVING_GUESS = {"Li": 0.8, "Na": 0.8, "Co": 0.5, "Ca": 0.5, "Al": 0.2, "La": 0.2}
 # solver and initialization failures that move on to the next guess
-FAILURES = (InitializationError, NoFeasibleSolutionError, RuntimeError, AssertionError)
+FAILURES = (
+    InitializationError,
+    NoFeasibleSolutionError,
+    RuntimeError,
+    AssertionError,
+    ValueError,  # bad solver status
+)
 
 
 def constant_guess_pairs(cation_list, feed_ionic_strength):

@@ -490,6 +490,74 @@ name, and for options to run the NFE_z study in parallel on the author's compute
   convergence the finest mesh is itself about 0.1 to 0.2 % from the NFE_zm limit for the 50 mM case, which is as
   large as the 0.1 % band; not checked directly.
 
+### 2026-12-09: parameter sweep script for Phi and Dm/l (Claude, at the author's direction)
+Author asked to set up the sensitivity analysis that determined Phi and Dm/l from `multi_component_analysis.py`
+(branch `revise-partitioning`) for re-running in this branch: NFE_x = 40, NFE_zbl = 5, NFE_zm = 20, the
+constant H and S guess initialization, parallel runs, successive solves, and a critique of the data workflow
+before migrating. Claude read `multi_component_analysis.py` and `DATA_comparison_analysis.py` and listed
+concerns (full-model JSON per solve, parameters recovered by string slicing of file names, silently dropped
+failed solves, hand-built nested residual dicts keyed on rounded concentrations, no recorded attempts / first
+successful solve accepted, MAE and MAPE weighting) and options (chains in a process pool, warm starts, tidy
+CSV, resumability). The author decided: Cl Phi 0.1 and 0.05 first (0.01 later if needed), Dm/l 40 to 80 and the
+existing cation Phi lists, a CSV per chain instead of model JSON, an ICP-weighted residual, and allowed making
+Phi mutable.
+- `multi_component_diafiltration_solute_properties.py` (Claude): `non_Donnan_partition_coefficient` is now
+  `mutable=True` so the sweep can change Phi in place (used only in the two partitioning constraints; the
+  property-package tests pass, and the 4 tests of `test_multi_component_diafiltration.py`).
+- `build_model.py` (Claude): `ValueError` (bad solver status) added to `FAILURES`, so a failed solve moves to the
+  next guess instead of stopping the run.
+- `02_parameter_sweep.py` (Claude, using the data, grids, flows, Dm_Cl and initialization of the author's
+  `multi_component_analysis.py`): one chain per (cation, Cl Phi, Dm/l), run in `--jobs` processes, slowest (La)
+  first; the first solve uses `build_and_solve` with constant guesses, later solves change Phi, the feed
+  concentration and the water flux constraint in place and fall back to the constant guesses on failure; Phi is
+  stepped through the list and the concentrations swept up and down alternately; `--verify-every K` also solves
+  every K-th warm start from scratch and records the relative difference of the permeate concentration; one
+  CSV per chain (`results/parameter_sweep/`) with the measured permeate concentration, convergence, method
+  (warm or scratch), attempts, solve time, outlet quantities and the largest closure error, so that finished
+  chains are skipped on re-runs (`--overwrite` to redo). 2880 solves in all (2 Cl Phi x 5 Dm/l x 32 Phi x 9).
+- Check (VM, truncated data): a Na chain of 8 solves converged; warm starts took about 2.0 s against 5.1 s from
+  scratch, and the warm solutions equal the from-scratch ones (relative difference below 1e-7). Not yet run
+  for the full grid.
+- The ICP-OES error: the author's source (Liu et al., Ind. Eng. Chem. Res. 2025, 64, 12111) assumes a standard
+  deviation proportional to the measurement (sigma = 3 %, eq 33), scaled residuals z = (y - y_hat) / (sigma y)
+  (eq 34) and a weighted least-squares objective (1/n) sum z^2 per response (eq 35). With a purely
+  proportional error z is the relative error divided by 0.03, so it is MAPE-like but squared (large errors count
+  more); Claude's suggestion of an additional absolute floor is not in the source and is not used. The analysis
+  step (MAE, MAPE, this objective and heat maps from the CSVs) is not written yet.
+
+### 2026-12-10: parameter sweep results and analysis script (Claude, at the author's direction)
+Author ran `02_parameter_sweep.py --jobs 5 --verify-every 10` (the `01` single-salt run was still going).
+- Run: all 2880 solves converged (30 chains; 2850 warm starts, 30 from scratch, none of the warm starts fell
+  back); mean solve time 5.7 s warm and 17.5 s from scratch (jobs ran alongside `01`, so these are upper
+  bounds), 4.7 h of solve time in all; the 260 warm solves re-solved from scratch agree to 7e-10 relative
+  difference in the permeate concentration (largest), so no warm start jumped to another solution; largest
+  closure error 3e-8 mol/h.
+- `03_parameter_sweep_analysis.py` (Claude): reads the chain CSVs, computes MAE, MAPE and the RMS of the scaled
+  residual z = (measured - predicted) / (0.03 measured) per (cation, Cl Phi, Dm/l, cation Phi), writes
+  `results/parameter_sweep_metrics.csv`, `results/parameter_sweep_best.csv` (best grid point per metric,
+  flag for minima on the grid edge) and heat maps `figures/parameter_sweep_{mae,mape,rms_z}.png`
+  (rows cation in the order Na, Ca, La and columns Cl Phi, one colour bar per cation, at the author's request so that the minima of a Cl Phi column line up in Dm/l; axis labels, column titles (bold) and colour bar labels all use 16 pt bold with the math text written in bold mathtext; the y-axis titles are bold phi_Na, phi_Ca, phi_La as in the author's `revise-partitioning` figure; the heat-map code now reuses the author's `find_minimums` and `plot_data` from `DATA_comparison_analysis.py` (same function structure with matplotlib, no seaborn dependency since seaborn is not in the author's environment or this repo; bold star-and-value annotation, black on light cells and white on dark ones; the author preferred viridis colours and the ★ symbol over the Paul Tol colours and `*` of the original; colour scale kept logarithmic because the metrics span orders of magnitude); a point with an unconverged solve would be left blank).
+- Findings: best RMS z (about 1 means within the 3 % ICP error) is 2.4 for Ca (Cl Phi 0.05: Phi 0.3, Dm/l 70;
+  Cl Phi 0.1: Phi 0.1, Dm/l 60), 3.3 for Na (Phi 0.6 with Cl Phi 0.05 and Phi 0.3 with Cl Phi 0.1, Dm/l 70)
+  and 3.9 (Cl Phi 0.05) or 11 (Cl Phi 0.1) for La. For Na the two chloride Phi values give identical
+  MAE, MAPE and RMS z (1.3840 mM, 6.935 %, 3.3323), at cation Phi 0.6 and 0.3: for a 1:1 salt only the product
+  Phi_Na x Phi_Cl (0.03) acts, so the two cannot be separated from NaCl data; for Ca the products are 0.015
+  and 0.01 and the best values differ slightly (MAE 0.343 and 0.314 mM). The minima lie in a diagonal valley
+  (cation Phi against Dm/l), so a single grid minimum is poorly located, and the La optimum is on the lowest
+  Phi (0.0001) for both Cl Phi, so the La grid needs to extend to lower Phi (or the model does not capture La);
+  Dm/l is on the grid edge for several best points (see `on_edge`).
+- Cl Phi 0.01 added at the author's request, for completeness (the author expects poorer Na and Ca maps, a better
+  La fit, and the same Phi / Dm/l trade-off; the current default parameters are expected to stay): `CL_PHI` in
+  `02_parameter_sweep.py` is now [0.1, 0.05, 0.01] (finished chains are skipped, so only the new ones run;
+  `--cl-phi 0.01` runs just those). The author ran it (1440 solves: 1421 warm, 19 from scratch; largest warm vs
+  scratch difference 3.9e-8 relative) and 03 now draws three columns. One solve did not converge (La, Dm/l 40,
+  Phi 0.0001, flux 0.016, 46 attempts), so that grid point is blank. Best RMS z (grid edge in brackets): Na 19.9
+  (Phi 0.75, Dm/l 80, edge), Ca 21.0 (Phi 0.5, Dm/l 80, edge), both much worse than at Cl Phi 0.05 and 0.1
+  (3.3, 2.4), because the Cl Phi 0.01 maps keep improving beyond the Phi grid; La 3.7 (Phi 0.01, Dm/l 70, not
+  on the edge), slightly better than 3.9 at Cl Phi 0.05 (edge) and 11 at 0.1, with an interior optimum and the
+  same diagonal Phi against Dm/l trade-off. Cl Phi, cation Phi and Dm/l remain non-identifiable from these data,
+  and the Cl Phi 0.05 / 0.1 results and the default parameters are unchanged.
+
 ## Planned / not yet done
 - NFE study across Li, Co, Al single salts and Phi / Dm/l extremes; NFE_z study for the other case studies.
 - Re-run the parameter sweep, regenerate H/S surrogates, final comparison to data.

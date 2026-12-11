@@ -191,6 +191,7 @@ class MultiComponentDiafiltrationSoluteParameterData(PhysicalParameterBlock):
             self.component_list,
             units=units.dimensionless,
             initialize=self.config.non_Donnan_partition_dict,
+            mutable=True,
         )
 
         self.num_solutes = Param(
